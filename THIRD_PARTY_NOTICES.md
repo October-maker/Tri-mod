@@ -136,7 +136,7 @@ binaries, or assets. Compatibility statements do not change their licenses.
 
 ## Build and runtime dependencies
 
-These dependencies are used to build or run the mod but are not claimed as project-owned material. Normal releases should not bundle them unless the release process explicitly does so.
+These dependencies are used to build or run the mod but are not claimed as project-owned material. 
 
 - **Mindustry** — GPL-3.0. <https://github.com/Anuken/Mindustry>
 - **Arc** — Apache-2.0. <https://github.com/Anuken/Arc>

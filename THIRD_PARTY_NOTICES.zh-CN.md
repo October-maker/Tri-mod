@@ -114,7 +114,7 @@
 
 ## 构建与运行依赖
 
-以下依赖用于构建或运行本模组，但不主张为项目自有内容。正常发布版本不应打包这些依赖，除非发布流程明确包含它们。
+以下依赖用于构建或运行本模组，但不主张为项目自有内容。
 
 - **Mindustry** — GPL-3.0。<https://github.com/Anuken/Mindustry>
 - **Arc** — Apache-2.0。<https://github.com/Anuken/Arc>
