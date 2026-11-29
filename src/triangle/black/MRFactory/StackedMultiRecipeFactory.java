@@ -39,6 +39,7 @@ import mindustry.logic.LAccess;
 import mindustry.gen.Icon;
 import mindustry.gen.Tex;
 import mindustry.gen.Unit;
+import mindustry.graphics.Pal;
 import mindustry.type.Item;
 import mindustry.type.ItemStack;
 import mindustry.type.Liquid;
@@ -440,6 +441,7 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
         invertFlip = base.invertFlip;
         drawer = base.drawer;
         useStateOverlay = base.useStateOverlay;
+        hideVanillaBlockStatus = base.hideVanillaBlockStatus;
         update = base.update;
         hasItems = base.hasItems;
         hasLiquids = base.hasLiquids;
@@ -472,7 +474,7 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
             buildTime = single * layerCount;
             // 兜底：若基础工厂在变体之后才 load()，这里补取它包装后的相位链，
             // 避免变体停留在包装前的旧 DrawMulti 上。
-            if(baseFactory.drawer instanceof triangle.black.draw.TriDrawChain){
+            if(baseFactory.drawer instanceof triangle.black.TriDraw.TriDrawChain){
                 drawer = baseFactory.drawer;
             }
         }
@@ -1640,6 +1642,15 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
                     configure(config());
                     refresh.run();
                 });
+                // 该层的生产进度条：读取 layer.progress(0..1)，放在 AUTO 按钮上方；
+                // 每层独立一条，与各自的生产线程一一对应；文字同样取当前配方的生产时长。
+                panel.add(new MultiRecipeFactory.LoopingBar(() -> {
+                    int idx = layer.auto ? layer.recipeIndex : layer.selectedIndex;
+                    Recipe current = idx >= 0 && idx < recipes.size
+                        ? recipes.get(idx)
+                        : (recipes.isEmpty() ? null : recipes.first());
+                    return current == null ? "" : MultiRecipeFactory.craftTimeText(current.craftTime);
+                }, Pal.accent, () -> layer.progress)).size(240f, 24f).padBottom(4f).row();
                 panel.add(autoBtn).size(240f, 46f).padBottom(6f).row();
                 // 该层提示按钮位于 AUTO 与配方列表之间，不占用高度时整行为 0
                 panel.add(hint.box).growX().row();

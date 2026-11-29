@@ -11,7 +11,7 @@ import triangle.black.ArmorBullet.TriArmorTurret;
 import triangle.black.ArmorBullet.TriContentInfoDialog;
 import triangle.black.PIBulletType;
 import triangle.black.TriCIWS;
-import triangle.black.TriDraw;
+import triangle.black.TriDraw.TriDrawIcon;
 import triangle.black.TriMiniGame.TriPresetMenu;
 import triangle.black.TriMiniGame.TriPresetMode;
 import triangle.black.TMail.TriGameMailButton;
@@ -93,7 +93,7 @@ public class triangle extends Mod{
         // 战役地图内“收到新邮件”提示（解锁时弹黑框 3 秒）
         TriInbox.hookNewMailToast();
         Events.on(DisposeEvent.class, e -> {
-            TriDraw.dispose();
+            TriDrawIcon.dispose();
             TriBlurBackground.dispose();
         });
         TriGameMailButton.init();

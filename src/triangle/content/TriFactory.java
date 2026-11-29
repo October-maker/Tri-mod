@@ -8,6 +8,7 @@ import mindustry.content.Fx;
 import mindustry.graphics.Layer;
 import mindustry.type.Category;
 import mindustry.type.ItemStack;
+import mindustry.type.Liquid;
 import mindustry.type.LiquidStack;
 import mindustry.world.blocks.heat.HeatProducer;
 import mindustry.world.blocks.production.GenericCrafter;
@@ -121,8 +122,14 @@ public class TriFactory {
             ));
             drawer = new DrawMulti(
                     new DrawRegion(){{ suffix = "-bottom"; }},
-                    // 不固定液体：按当前所存液体着色（两条配方的原料不同，固定写死盐水会画错色）
-                    new DrawLiquidTile(){{ padding = 4f; }},
+                    new DrawLiquidTile(){{
+                        padding = 4f;
+                        drawLiquid = TriLiquids.salineWater;
+                    }},
+                    new DrawLiquidTile(){{
+                        padding = 4f;
+                        drawLiquid = Liquids.water;
+                    }},
                     new DrawBubbles(Color.valueOf("FFFFFF")){{
                         sides = 10;
                         recurrence = 6f;
@@ -132,19 +139,14 @@ public class TriFactory {
                     }},
                     new DrawRegion()
             );
-            // ① 原盐水电解配方：卤水 → 氯 + 氢 + 烧碱
-            //    数值与转换前的 JSON 完全一致：power 4、salineWater 0.6、Cl 0.3、hydrogen 0.4、NaOH 10、craftTime 60
             recipes.add(new Recipe(){{
                 inputLiquid.add(new LiquidStack(TriLiquids.salineWater, 0.6f));
                 outputLiquid.add(new LiquidStack(TriLiquids.Cl, 0.3f));
                 outputLiquid.add(new LiquidStack(Liquids.hydrogen, 0.4f));
                 outputItem.add(new ItemStack(TriItems.NaOH, 10));
                 craftTime = 60f;
-                powerUse = 4f;              // 每 tick；每秒消耗 = 4 × 60 = 240
+                powerUse = 4f;
             }});
-            // ② 高效电解水：以电解池（electrolyticCell）的水电解配方为基准，效率 ×5、生产时间不变
-            //    原配方：water 0.6 → ozone 0.3 + hydrogen 0.2，craftTime 60，power 4.4
-            //    新配方：液体产出 ×5（ozone 1.5 / hydrogen 1.0），输入与耗电沿用原配方
             recipes.add(new Recipe(){{
                 inputLiquid.add(new LiquidStack(Liquids.water, 3.0f));
                 outputLiquid.add(new LiquidStack(Liquids.ozone, 1.5f));

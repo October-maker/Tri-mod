@@ -1,4 +1,4 @@
-package triangle.black.draw;
+package triangle.black.TriDraw;
 
 import arc.graphics.g2d.TextureRegion;
 import arc.struct.Seq;

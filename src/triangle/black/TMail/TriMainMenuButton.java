@@ -10,7 +10,7 @@ import arc.scene.ui.layout.Table;
 import mindustry.Vars;
 import mindustry.game.EventType;
 import mindustry.ui.Styles;
-import triangle.black.TriDraw;
+import triangle.black.TriDraw.TriDrawIcon;
 
 /**
  * 在主菜单（MenuFragment）添加 TMail 按钮入口，点击显示固定的模组资讯。
@@ -57,7 +57,7 @@ public class TriMainMenuButton{
 
         injected = (TextButton)buttons
                 .button(bundle("tri.mail.button"),
-                        new TextureRegionDrawable(TriDraw.tex("Tmail")),
+                        new TextureRegionDrawable(TriDrawIcon.tex("Tmail")),
                         Styles.flatToggleMenut, TriMainMenuButton::showInfo)
                 .marginLeft(11f)
                 .get();

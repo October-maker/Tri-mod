@@ -1,6 +1,5 @@
 package triangle.black.TMail;
 
-import arc.Core;
 import arc.Events;
 import arc.input.KeyCode;
 import arc.scene.event.InputEvent;
@@ -15,7 +14,7 @@ import arc.util.Time;
 import mindustry.Vars;
 import mindustry.game.EventType;
 import mindustry.ui.Styles;
-import triangle.black.TriDraw;
+import triangle.black.TriDraw.TriDrawIcon;
 
 /**
  * 战役地图内的悬浮 TMail 入口：
@@ -84,7 +83,7 @@ public class TriGameMailButton{
         container.touchable = Touchable.enabled;
 
         // 按钮：仅 Tmail 图标（居中），使用 ImageButton + 原版默认图片按钮背景
-        button = new ImageButton(TriDraw.tex("Tmail"), Styles.defaulti);
+        button = new ImageButton(TriDrawIcon.tex("Tmail"), Styles.defaulti);
         button.resizeImage(32f);
         button.pack();
         // 进一步扩大：内容尺寸基础上四周再扩展，使按钮更醒目

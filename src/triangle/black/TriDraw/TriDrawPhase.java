@@ -1,4 +1,4 @@
-package triangle.black.draw;
+package triangle.black.TriDraw;
 
 /**
  * 绘制相位：决定一个 {@link TriDrawLayer} 在 {@link TriDrawChain} 里被执行的时机。

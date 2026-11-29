@@ -4,13 +4,12 @@ import arc.Core;
 import arc.Events;
 import arc.func.Boolp;
 import arc.func.Floatp;
+import arc.func.Prov;
 import arc.graphics.Color;
 import arc.graphics.g2d.Draw;
-import arc.graphics.g2d.Lines;
 import arc.graphics.g2d.TextureRegion;
 import arc.math.Mathf;
 import arc.math.geom.Geometry;
-import arc.scene.style.Drawable;
 import arc.scene.Element;
 import arc.scene.event.ClickListener;
 import arc.scene.event.InputEvent;
@@ -24,8 +23,6 @@ import arc.scene.ui.Tooltip;
 import arc.scene.ui.layout.Cell;
 import arc.scene.ui.layout.Stack;
 import arc.scene.ui.layout.Table;
-import arc.struct.FloatSeq;
-import arc.struct.ObjectMap;
 import arc.struct.Seq;
 import arc.util.Log;
 import arc.util.Align;
@@ -63,8 +60,8 @@ import mindustry.world.blocks.heat.HeatConsumer;
 import mindustry.world.blocks.payloads.BuildPayload;
 import mindustry.world.blocks.production.GenericCrafter;
 import mindustry.world.meta.*;
-import triangle.black.TriDraw;
-import triangle.black.draw.TriDrawChain;
+import triangle.black.TriDraw.TriDrawIcon;
+import triangle.black.TriDraw.TriDrawChain;
 import triangle.content.SerTriTechTree;
 
 /**
@@ -117,6 +114,11 @@ public class MultiRecipeFactory extends GenericCrafter{
      * 默认开启；设为 false 时方块保持原版外观。
      */
     public boolean useStateOverlay = true;
+    /**
+     * 是否隐藏原版右下角的方块状态图标（{@link Block#enableDrawStatus}）。
+     * 默认隐藏，避免与左上角的状态色块重复。
+     */
+    public boolean hideVanillaBlockStatus = true;
 
     /** 全部物品输出种类（用于统一物流输出）。 */
     public Seq<Item> itemOutput = new Seq<>();
@@ -518,6 +520,8 @@ public class MultiRecipeFactory extends GenericCrafter{
      */
     @Override
     public void load(){
+        // 状态色块已经覆盖了缺输入/输出满/断电等状态，原版右下角的状态图标不再重复绘制。
+        enableDrawStatus = !hideVanillaBlockStatus;
         if(useStateOverlay && !(this instanceof StackedMultiRecipeFactory) && !(drawer instanceof TriDrawChain)){
             drawer = TriDrawChain.of(drawer).add(new RecipeStateLayer());
         }
@@ -665,8 +669,6 @@ public class MultiRecipeFactory extends GenericCrafter{
         stats.add(Stat.input, displayRecipes());
     }
 
-    // 圆角描边等共用绘制工具见 triangle.black.TriDraw
-
     /**
      * 圆形进度条：禁用原版 Bar 的数值平滑（value 逐渐逼近 fraction），
      * 每次绘制前 {@code snap()} 使填充严格等于 fraction，保证按生产时长从左到右循环填充。
@@ -676,11 +678,30 @@ public class MultiRecipeFactory extends GenericCrafter{
             super(name, color, fraction);
         }
 
+        /** 动态文字版本：生产进度条切换配方时，文字随当前配方时长变化。 */
+        public LoopingBar(Prov<CharSequence> name, Color color, Floatp fraction) {
+            super(name, () -> color, fraction);
+        }
+
         @Override
         public void draw() {
             snap();
             super.draw();
         }
+    }
+
+    /**
+     * 生产时长文本（与原版 setStats / 配方统计里的进度条文案一致）：
+     * 整数秒显示为 {@code 1sec}，非整数保留最多两位小数并去掉末尾 0。
+     */
+    public static String craftTimeText(float craftTime) {
+        float sec = craftTime / 60f;
+        if (sec == Mathf.floor(sec)) {
+            return (int) sec + "sec";
+        }
+        String dur = Strings.autoFixed(sec, 2);
+        if (dur.endsWith("0")) dur = dur.substring(0, dur.length() - 1);
+        return dur + "sec";
     }
 
     /**
@@ -696,7 +717,7 @@ public class MultiRecipeFactory extends GenericCrafter{
                     cont.table(t -> {
                         t.left().marginLeft(12f).add("[accent][" + (finalI + 1) + "]:[]").width(48f);
                         t.table(inner -> { // 加小背景
-                            inner.table(TriDraw.whiteOutlined(Styles.grayPanel), rec -> { // 输入框背景（带白色描边）
+                            inner.table(TriDrawIcon.whiteOutlined(Styles.grayPanel), rec -> { // 输入框背景（带白色描边）
                                 rec.left();
                                 recipe.inputItem.each(stack -> rec.add(display(stack.item, stack.amount, recipe.craftTime)).row());
                                 recipe.inputLiquid.each(stack -> rec.add(display(stack.liquid, stack.amount * 60, 60f)).row());
@@ -718,15 +739,7 @@ public class MultiRecipeFactory extends GenericCrafter{
                                     }
                                 }
                                 // 生产进度条（替代原箭头）：按 craftTime 循环填充，并显示生产时长文本
-                                float sec = recipe.craftTime / 60f;
-                                String dur;
-                                if (sec == Mathf.floor(sec)) {
-                                    dur = (int) sec + "sec";
-                                } else {
-                                    dur = Strings.autoFixed(sec, 2);
-                                    if (dur.endsWith("0")) dur = dur.substring(0, dur.length() - 1);
-                                    dur += "sec";
-                                }
+                                String dur = craftTimeText(recipe.craftTime);
                                 float period = Math.max(recipe.craftTime / 60f, 1f / 60f);
                                 long startNanos = System.nanoTime();
                                 rec.add(new LoopingBar(dur, Pal.accent, () -> {
@@ -748,7 +761,7 @@ public class MultiRecipeFactory extends GenericCrafter{
                                 }
                             }).pad(6);
 
-                            inner.table(TriDraw.whiteOutlined(Styles.grayPanel), rec -> {
+                            inner.table(TriDrawIcon.whiteOutlined(Styles.grayPanel), rec -> {
                                 recipe.outputItem.each(stack -> rec.add(display(stack.item, stack.amount, recipe.craftTime)).row());
                                 recipe.outputLiquid.each(stack -> rec.add(display(stack.liquid, stack.amount * 60, 60f)).row());
                                 recipe.outputPayload.each(stack -> rec.add(display(stack.item, stack.amount, recipe.craftTime)).row());
@@ -2245,6 +2258,14 @@ public class MultiRecipeFactory extends GenericCrafter{
                 configure(configPayload());
                 refresh.run(); // 点击后立即反映黄底/指示灯
             });
+            // 生产进度条：直接读取当前配方的 progress(0..1)，放在 AUTO 按钮上方。
+            // 用 LoopingBar 关闭原版 Bar 的数值平滑，保证与生产进度逐帧一致；
+            // 文字取当前配方的生产时长（与原版 setStats 里的进度条文案一致），配方切换时自动更新。
+            table.add(new LoopingBar(() -> {
+                Recipe current = getRecipe();
+                if (current == null) current = getDisplayRecipe();
+                return current == null ? "" : craftTimeText(current.craftTime);
+            }, Pal.accent, () -> progress)).size(240f, 24f).padBottom(6f).row();
             table.add(autoBtn).size(240f, 46f).padBottom(8f).row();
 
             // 堆叠 / 降层按钮（只对可堆叠工厂出现）

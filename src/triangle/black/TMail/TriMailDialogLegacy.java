@@ -19,7 +19,7 @@ import arc.util.Time;
 import mindustry.gen.Tex;
 import mindustry.ui.Styles;
 import mindustry.ui.dialogs.BaseDialog;
-import triangle.black.TriDraw;
+import triangle.black.TriDraw.TriDrawIcon;
 import triangle.black.TriSetting;
 
 /**
@@ -120,8 +120,8 @@ public class TriMailDialogLegacy{
     private static Table card(TriMail mail){
         Table card = new Table();
         card.top().left();
-        // 圆角矩形包裹 + 白色描边（复用 TriDraw.whiteOutlined 的圆角描边绘制）
-        card.background(TriDraw.whiteOutlined(Styles.grayPanel));
+        // 圆角矩形包裹 + 白色描边（复用 TriDrawIcon.whiteOutlined 的圆角描边绘制）
+        card.background(TriDrawIcon.whiteOutlined(Styles.grayPanel));
 
         // 文本单元格必须显式定宽（不能 growX），否则列宽被最长文本撑大、ellipsis 无法触发
         float innerW = CARD_WIDTH - 28;
@@ -248,7 +248,7 @@ public class TriMailDialogLegacy{
             section.top().left();
             Table box = new Table();
             box.top().left();
-            box.background(TriDraw.whiteOutlined(Styles.grayPanel));
+            box.background(TriDrawIcon.whiteOutlined(Styles.grayPanel));
             buildReplyFull(box, mail, replyTextOf(mail), false, () -> {
                 if(TriInbox.isReplied(mail)){
                     // 已发送：点击框 → 收起为“回信内容”面板
@@ -270,7 +270,7 @@ public class TriMailDialogLegacy{
     private static Table replyBox(TriMail mail){
         Table box = new Table();
         box.top().left();
-        box.background(TriDraw.whiteOutlined(Styles.grayPanel));
+        box.background(TriDrawIcon.whiteOutlined(Styles.grayPanel));
         buildReplyMini(box, mail, replyTextOf(mail));
         return box;
     }

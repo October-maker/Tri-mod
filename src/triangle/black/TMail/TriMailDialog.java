@@ -19,17 +19,15 @@ import arc.scene.ui.TextButton;
 import arc.scene.ui.layout.Table;
 import arc.scene.event.Touchable;
 import arc.scene.style.TextureRegionDrawable;
-import arc.scene.style.Drawable;
 import arc.struct.ObjectMap;
 import arc.struct.Seq;
 import arc.util.Align;
 import arc.util.Time;
 import mindustry.gen.Tex;
 import mindustry.gen.Icon;
-import mindustry.Vars;
 import mindustry.ui.Styles;
 import mindustry.ui.dialogs.BaseDialog;
-import triangle.black.TriDraw;
+import triangle.black.TriDraw.TriDrawIcon;
 import triangle.black.TriSetting;
 
 /** Tmail inbox and message detail UI. Handles the list, detail morph, reply paper, exit animation and remote info refresh. */
@@ -338,7 +336,7 @@ public class TriMailDialog{
         cancelLogoIntro();
 
         float sw = Core.graphics.getWidth(), sh = Core.graphics.getHeight();
-        TextureRegion coverTex = TriDraw.tex("Tmail/TmailLogo");
+        TextureRegion coverTex = TriDrawIcon.tex("Tmail/TmailLogo");
         float logoW = Math.min(sw * LOGO_WIDTH_RATIO, LOGO_MAX_WIDTH);
         float logoH = logoW * coverTex.height / Math.max(coverTex.width, 1);
 
@@ -430,7 +428,7 @@ public class TriMailDialog{
         };
         Image[] pieces = new Image[5];
         for(int i = 0; i < 5; i++){
-            Image piece = new Image(TriDraw.tex(pieceNames[i]));
+            Image piece = new Image(TriDrawIcon.tex(pieceNames[i]));
             piece.setSize(logoW, logoH);
             piece.setOrigin(Align.center);
             piece.setPosition(pieceFromX[i], pieceFromY[i]);
@@ -745,8 +743,8 @@ public class TriMailDialog{
     private static Table card(TriMail mail){
         Table card = new Table();
         card.top().left();
-        // 圆角矩形包裹 + 白色描边（复 TriDraw.whiteOutlined 的圆角描边绘制）
-        card.background(TriDraw.whiteOutlined(Styles.grayPanel));
+        // 圆角矩形包裹 + 白色描边（复 TriDrawIcon.whiteOutlined 的圆角描边绘制）
+        card.background(TriDrawIcon.whiteOutlined(Styles.grayPanel));
 
         // 文本单元格必须显式定宽（不能 growX），否则列宽被最长文本撑大、ellipsis 无法触发
         float innerW = CARD_WIDTH - 28;
@@ -781,7 +779,7 @@ public class TriMailDialog{
 
     private static void buildCardContent(Table card, TriMail mail, boolean read){
         card.top().left();
-        card.background(TriDraw.whiteOutlined(Styles.grayPanel));
+        card.background(TriDrawIcon.whiteOutlined(Styles.grayPanel));
 
         float innerW = CARD_WIDTH - 28;
 
@@ -854,7 +852,7 @@ public class TriMailDialog{
         // 先测量详情内容的最终尺寸（用临 table，避免隐藏内容参 morph 初始布局
         Table measure = new Table();
         measure.top().left();
-        measure.background(TriDraw.whiteOutlined(Styles.grayPanel));
+        measure.background(TriDrawIcon.whiteOutlined(Styles.grayPanel));
         buildDetailContent(measure, mail, () -> {});
         measure.setSize(DETAIL_WIDTH, 600f);
         measure.validate();
@@ -893,7 +891,7 @@ public class TriMailDialog{
             Actions.run(() -> {
                 if(activeDetail != detailRoot) return;
                 morph.clearChildren();
-                morph.background(TriDraw.whiteOutlined(Styles.grayPanel));
+                morph.background(TriDrawIcon.whiteOutlined(Styles.grayPanel));
                 buildDetailContent(morph, mail, () -> {
                     if(activeDetail != null) closeDetail(activeDetail, activeDetailCard);
                 });
@@ -972,7 +970,7 @@ public class TriMailDialog{
                 Table morph = activeDetailMorph;
                 if(morph != null){
                     morph.clearChildren();
-                    morph.background(TriDraw.whiteOutlined(Styles.grayPanel));
+                    morph.background(TriDrawIcon.whiteOutlined(Styles.grayPanel));
                     buildCardContent(morph, mail);
                     morph.validate();
                 }
@@ -1131,7 +1129,7 @@ public class TriMailDialog{
 
         Table paper = new Table();
         paper.top().left();
-        paper.background(TriDraw.whiteOutlined(Styles.grayPanel));
+        paper.background(TriDrawIcon.whiteOutlined(Styles.grayPanel));
         paperRoot.add(paper).grow();
 
         // 收起按钮挂在详情卡上，而不是会缩放的 paperRoot 上：
@@ -1213,7 +1211,7 @@ public class TriMailDialog{
 
         Label[] typedRef = {null};
         // 优先使用每封信的 replySpeed；未设置（<=0）时默认 60 字符/秒
-        Label typed = TriDraw.typewriter(paper, text,
+        Label typed = TriDrawIcon.typewriter(paper, text,
             mail.replySpeed > 0 ? mail.replySpeed : 60f, Align.topLeft,
             () -> {
                 paper.row();
@@ -1354,7 +1352,7 @@ public class TriMailDialog{
             Actions.run(() -> {
                 if(activeReplyPaper != root) return;
                 content.visible = false;
-                root.background(TriDraw.whiteOutlined(Styles.grayPanel));
+                root.background(TriDrawIcon.whiteOutlined(Styles.grayPanel));
                 if(collapse != null){
                     collapse.remove();
                     activeReplyCollapseButton = null;
@@ -1410,11 +1408,11 @@ public class TriMailDialog{
 
         Table root = new Table();
         root.setBounds(startX, startY, REPLY_MINI_SIZE, REPLY_MINI_SIZE);
-        root.background(TriDraw.whiteOutlined(Styles.grayPanel));
+        root.background(TriDrawIcon.whiteOutlined(Styles.grayPanel));
 
         Table paper = new Table();
         paper.top().left();
-        paper.background(TriDraw.whiteOutlined(Styles.grayPanel));
+        paper.background(TriDrawIcon.whiteOutlined(Styles.grayPanel));
         paper.visible = false;
         root.add(paper).grow();
 

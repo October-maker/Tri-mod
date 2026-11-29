@@ -1,5 +1,7 @@
 package triangle.black;
 
+import triangle.black.TriDraw.TriDrawIcon;
+
 import arc.*;
 import arc.graphics.Color;
 import arc.graphics.g2d.TextureRegion;
@@ -94,7 +96,7 @@ public class TriWelcome{
             String get = Core.bundle.get("Iknow");
 
             // 入场动画与欢迎界面共用的 TriLogo 贴图（assets/TriUI/TriLogo/TriLogo.png，独立纹理加载）
-            TextureRegion triLogo = TriDraw.tex("TriLogo/TriLogo");
+            TextureRegion triLogo = TriDrawIcon.tex("TriLogo/TriLogo");
 
             // ============ 1) 欢迎界面布局：TriLogo 停靠位（动画“对应位置”）+ 下方文本 table + 按钮 table ============
             // 欢迎页 Logo 整体等比缩放为原来的 10/33：宽、高乘以同一比例（等比，不改变宽高比）。
@@ -154,7 +156,7 @@ public class TriWelcome{
             // 第 i 帧出发延迟 = i * STAGGER_SPAN / (帧数-1)，到位时刻 = 出发延迟 + ASSEMBLE_DURATION 依次延后，
             // 最开始的到位时间与最末的到位时间之差恰为 STAGGER_SPAN
             for(int i = 0; i < frames.length; i++){
-                Image f = new Image(TriDraw.tex(frames[i]));
+                Image f = new Image(TriDrawIcon.tex(frames[i]));
                 f.setSize(w, h);
                 f.setOrigin(Align.center); // 缩放围绕图片中心，保证放大/缩回时中心位置不动
                 f.setScale(ASSEMBLE_SCALE); // 滑入前即处于放大后的样式，滑入/组合全程保持放大
@@ -222,7 +224,7 @@ public class TriWelcome{
 
         // ---------- 半透明 Triangle 图标：从透明渐变到 0.3 ----------
         float sw = Core.graphics.getWidth(), sh = Core.graphics.getHeight();
-        TextureRegion triangleTex = TriDraw.tex("TriIcon/Triangle");
+        TextureRegion triangleTex = TriDrawIcon.tex("TriIcon/Triangle");
         Image triangle = new Image(triangleTex);
         // 设置 Triangle 尺寸（保持原始比例，放大 1.5 倍）
         float triScale = 1.5f;
@@ -240,7 +242,7 @@ public class TriWelcome{
         Table textBox = new Table();
         textBox.setSize(textW, textH);
         textBox.setPosition(cx - textW / 2f, textCy - textH / 2f + 50f);
-        // 打字机：复用 TriDraw.typewriter（可见字符/秒 + 逐帧 substring 刷新）。
+        // 打字机：复用 TriDrawIcon.typewriter（可见字符/秒 + 逐帧 substring 刷新）。
         // 两条路径同时生效：
         //  1) 旧版排版：bundle 文本自带内联颜色标记（[yellow]/[white]/[#FF0000]/[lightgray]…）原样保留，
         //     由标记感知的打字机整体吐出完整标记、且标记不占打字进度，不会再露出半个标记或颜色不生效；
@@ -251,7 +253,7 @@ public class TriWelcome{
                     + segment(remind, SEGMENT_REMIND) + "\n"
                     + segment(stop, SEGMENT_END);
         float typeSpeed = 6f * 60f; // 可见字符/秒
-        Label typed = TriDraw.typewriter(textBox, full, typeSpeed, Align.center, null, null);
+        Label typed = TriDrawIcon.typewriter(textBox, full, typeSpeed, Align.center, null, null);
         Label.LabelStyle typedStyle = new Label.LabelStyle(typed.getStyle());
         typedStyle.fontColor = Color.valueOf(BASE_TEXT_COLOR);
         typed.setStyle(typedStyle);
@@ -276,7 +278,7 @@ public class TriWelcome{
         TextButton mail = new TextButton(Core.bundle.get("tri.mail.button"), Styles.defaultt);
         mail.clearChildren();
         // 图标与文字之间留出恰当间距（与 TriMainMenuButton 构造一致）
-        mail.add(new Image(TriDraw.tex("Tmail"))).size(32f).padRight(8);
+        mail.add(new Image(TriDrawIcon.tex("Tmail"))).size(32f).padRight(8);
         mail.add(mail.getLabel());
         mail.clicked(TriMainMenuButton::showInfo);
         buttons.add(mail).size(btnW, btnH);

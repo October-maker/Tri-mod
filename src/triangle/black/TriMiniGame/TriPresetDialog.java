@@ -29,7 +29,7 @@ import mindustry.gen.Icon;
 import mindustry.maps.Map;
 import mindustry.ui.Styles;
 import mindustry.ui.dialogs.BaseDialog;
-import triangle.black.TriDraw;
+import triangle.black.TriDraw.TriDrawIcon;
 
 /**
  * 主菜单“特殊模式”入口：进入游戏前选择词条，再点击开始游戏。
@@ -268,7 +268,7 @@ public class TriPresetDialog extends BaseDialog{
         // 词条价值总数：默认是地图态，隐藏；进入详情时显示在右上角
         valueLabel = new Label("", Styles.defaultLabel);
         Table valueBox = new Table();
-        valueBox.setBackground(TriDraw.whiteOutlined(Styles.black6));
+        valueBox.setBackground(TriDrawIcon.whiteOutlined(Styles.black6));
         valueBox.add(new Label(Core.bundle.get("tri.preset.totalValue", "价值"), Styles.defaultLabel)).pad(6f).padRight(8f);
         valueBox.add(valueLabel).pad(6f);
         valueRow = new Table();
@@ -751,7 +751,7 @@ public class TriPresetDialog extends BaseDialog{
     /** 构建单个词条框：首行“名称 + 价值数字”，次行分割线，末行描述。 */
     private Table buildDetailBox(TriPresetMode.Entry e){
         Table box = new Table();
-        box.setBackground(TriDraw.whiteOutlined(Styles.black6));
+        box.setBackground(TriDrawIcon.whiteOutlined(Styles.black6));
 
         // 首行：左为名称，右为价值数字（1~3）
         Table head = new Table();

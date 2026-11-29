@@ -1,4 +1,4 @@
-package triangle.black;
+package triangle.black.TriDraw;
 
 import arc.Core;
 import arc.files.Fi;
@@ -38,7 +38,7 @@ import triangle.triangle;
  *   <li>打字机 Label：挂在宿主 update 上按字符/秒刷新文本。</li>
  * </ul>
  */
-public class TriDraw{
+public class TriDrawIcon {
 
     /** 独立纹理缓存（不进入 atlas）。 */
     private static final ObjectMap<String, TextureRegion> fileCache = new ObjectMap<>();
@@ -47,7 +47,7 @@ public class TriDraw{
     /** 模组名前缀（含末尾 "-"），惰性取模组 meta.name；仅用于旧资源的 atlas 回退。 */
     private static String modPrefix;
 
-    private TriDraw(){}
+    private TriDrawIcon(){}
 
     /** 获取模组 TriUI/ 下的贴图；name 为相对 TriUI 的路径（不含扩展名，如 "Tmail/TmailLogo"）。 */
     public static TextureRegion tex(String name){
@@ -266,7 +266,7 @@ public class TriDraw{
     /**
      * 横向线条（两端用 4 号贴图包边）；线宽取单元格高度。
      *
-     * <p>用法：{@code table.image(TriDraw.hLine(LineStyle.DASH_DOT)).growX().height(10f);}
+     * <p>用法：{@code table.image(TriDrawIcon.hLine(LineStyle.DASH_DOT)).growX().height(10f);}
      */
     public static Drawable hLine(LineStyle style){
         return line(style, false, true, true, 0f);
@@ -275,7 +275,7 @@ public class TriDraw{
     /**
      * 横向线条，显式指定线宽（贴图按该线宽<b>等比缩放</b>，不随单元格高度拉伸）。
      *
-     * <p>用法：{@code table.image(TriDraw.hLine(LineStyle.DASH_DOT, 6f)).growX().height(14f);}
+     * <p>用法：{@code table.image(TriDrawIcon.hLine(LineStyle.DASH_DOT, 6f)).growX().height(14f);}
      * 线体在单元格内垂直居中，多出来的高度自然成为上下留白。
      * 注意：线宽大于单元格高度时线体会溢出单元格，请让单元格至少与线宽等高。
      *
@@ -345,7 +345,7 @@ public class TriDraw{
      *
      * <p>与 {@link #line} 的缓存实例不同，这里每次都返回<b>独立实例</b>，进度互不干扰：
      * <pre>{@code
-     * LineDrawable line = TriDraw.hLineReveal(LineStyle.STRAIGHT, 2f);
+     * LineDrawable line = TriDrawIcon.hLineReveal(LineStyle.STRAIGHT, 2f);
      * line.progress(0.5f); // 只显示左边一半
      * }</code></pre>
      *
@@ -502,7 +502,7 @@ public class TriDraw{
      * 只绘制完整图案周期，剩余长度在两端居中留白，避免右端出现半截贴图。
      *
      * <p>类公开是为了支持<b>生长动画</b>：{@link #progress(float)} 控制已显示的长度比例，
-     * 由 {@code TriDraw.lineReveal(...)} 创建的实例专供动画使用（不走缓存，各自动画互不影响）。
+     * 由 {@code TriDrawIcon.lineReveal(...)} 创建的实例专供动画使用（不走缓存，各自动画互不影响）。
      */
     public static class LineDrawable extends BaseDrawable{
         private final TextureRegion[] tiles;
