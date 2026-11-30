@@ -712,10 +712,21 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
 
     public class StackedBuild extends MultiRecipeFactoryBuild{
         public Seq<LayerState> layers = new Seq<>();
+        /** 竖直滚动配置面板；关闭面板时用于把残留的滚动/键盘焦点清掉。 */
+        private ScrollPane verticalScrollPane;
 
         public StackedBuild(){
             super();
             for(int i = 0; i < layerCount; i++) layers.add(new LayerState());
+        }
+
+        @Override
+        public void onConfigureClosed(){
+            if(verticalScrollPane != null){
+                if(Core.scene != null) Core.scene.unfocus(verticalScrollPane);
+                verticalScrollPane = null;
+            }
+            super.onConfigureClosed();
         }
 
         private void ensureLayers(){
@@ -1745,6 +1756,21 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
                 // 竖直排列保留固定高度和纵向滚动；宽度由内部面板列表的自然宽度决定。
                 pane.setScrollingDisabled(true, false);
                 pane.setFadeScrollBars(false);
+                // 鼠标在面板内时让它接管滚轮，离开面板立即解除滚动/键盘焦点，
+                // 这样滚轮可以重新交给世界视野缩放，而不是被配置面板持续捕获。
+                pane.addListener(new InputListener(){
+                    @Override
+                    public void enter(InputEvent event, float x, float y, int pointer, Element fromActor){
+                        if(Core.scene != null) Core.scene.setScrollFocus(pane);
+                    }
+
+                    @Override
+                    public void exit(InputEvent event, float x, float y, int pointer, Element toActor){
+                        // unfocus 会同时清掉落在该面板及子元素上的 scrollFocus / keyboardFocus
+                        if(Core.scene != null) Core.scene.unfocus(pane);
+                    }
+                });
+                verticalScrollPane = pane;
                 table.add(pane).height(600f);
             }else{
                 // 横向排列回退到旧版：不使用 ScrollPane，全部面板直接展开。

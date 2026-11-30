@@ -184,23 +184,28 @@ public class MultiRecipeFactory extends GenericCrafter{
     public static final int mirrorHorizontal = 1, mirrorVertical = 2;
 
     /**
-     * 输出预览用的液体列表：取建筑“当前展示配方”的输出液体（自动模式下为第一条配方）。
+     * 输出预览用的液体列表：按方块当前 config 解出配方，不再读取运行时 recipeIndex。
+     * 堆叠体的多层 config 取第一层；自动模式回退到第一条配方。
      * 只给 {@link #drawOverlay(float, float, int)} 的悬停/放置虚影用，不参与生产逻辑。
      */
     public Seq<LiquidStack> previewOutputLiquids(Building build){
         if(build instanceof MultiRecipeFactoryBuild mr){
-            Recipe recipe = mr.getDisplayRecipe();
-            return recipe == null ? null : recipe.outputLiquid;
+            return previewOutputLiquidsForConfig(mr.config());
         }
         return null;
     }
 
-    /** 蓝图预览用：从 {@code plan.config} 里解出配方编号，取对应配方的输出液体。 */
-    public Seq<LiquidStack> previewOutputLiquids(BuildPlan plan){
-        int index = previewRecipeIndex(plan == null ? null : plan.config);
+    /** 从配置对象解出配方并取其输出液体；配置未指定时与蓝图预览一致，回退第一条配方。 */
+    protected Seq<LiquidStack> previewOutputLiquidsForConfig(Object config){
         if(recipes.size == 0) return null;
+        int index = previewRecipeIndex(config);
         Recipe recipe = index >= 0 && index < recipes.size ? recipes.get(index) : recipes.first();
         return recipe == null ? null : recipe.outputLiquid;
+    }
+
+    /** 蓝图预览用：从 {@code plan.config} 里解出配方编号，取对应配方的输出液体。 */
+    public Seq<LiquidStack> previewOutputLiquids(BuildPlan plan){
+        return previewOutputLiquidsForConfig(plan == null ? null : plan.config);
     }
 
     /** 从配置对象里解出配方编号；自动模式返回 -1。兼容新载荷、超控偏移与堆叠体的逗号多层配置（取第一层）。 */
@@ -370,9 +375,20 @@ public class MultiRecipeFactory extends GenericCrafter{
         return super.canReplace(other);
     }
 
+    /**
+     * 按完整占地复核实际可放置状态，仅用于预览。
+     * 原版 validPlace 会逐格检查整个 footprint；只检查中心格会把
+     * “部分覆盖在同类堆叠工厂上”的蓝图误判成可建造。
+     */
+    private boolean previewPlaceValid(Block block, int x, int y, int rotation){
+        if(Vars.world == null || Vars.player == null) return true;
+        return Build.validPlace(block, Vars.player.team(), x, y, rotation);
+    }
+
     @Override
     public void drawPlace(int x, int y, int rotation, boolean valid){
-        super.drawPlace(x, y, rotation, valid);
+        boolean placeValid = valid && previewPlaceValid(this, x, y, rotation);
+        super.drawPlace(x, y, rotation, placeValid);
         if((stackAllowed() || this instanceof StackedMultiRecipeFactory)
             && StackedMultiRecipeFactory.atStackLimit(this, x, y)){
             drawPlaceText(Core.bundle.get("tri.stack.limit"), x, y, false);
@@ -393,7 +409,11 @@ public class MultiRecipeFactory extends GenericCrafter{
         boolean chain = existing == this
             || (existing instanceof StackedMultiRecipeFactory variant && variant.baseFactory == this);
         if(!chain) return false;
-        return StackedMultiRecipeFactory.nextVariant(this, req) != null;
+        // 中心格属于同链工厂还不够：蓝图的其他格可能仍被不可覆盖的方块占用。
+        // 先按实际会落下的目标变体复核完整占地，避免部分覆盖时把红色蓝图误显示成白色。
+        Block target = StackedMultiRecipeFactory.nextVariant(this, req);
+        if(target == null) return false;
+        return previewPlaceValid(target, req.x, req.y, req.rotation);
     }
 
     @Override
@@ -612,8 +632,8 @@ public class MultiRecipeFactory extends GenericCrafter{
      * <p>原版这套图标就在 {@link GenericCrafter#drawOverlay(float, float, int)} 里：
      * 调用链是 {@code Block.drawPlace → drawOverlay}，对每个输出按
      * {@code liquidOutputDirections[i]}（再叠加 rotation）把该液体的 {@code fullIcon} 画在对应的面上，
-     * 尺寸 8×8。这里保持完全一样的画法，只把数据换成本 mod 的“当前配方输出液体 + 镜像位”：
-     * 悬停落点上如果是 MRF 建筑，就取它自己的配方/mask/朝向，这样虚影的液体种类与方向与实际倒液一致。
+     * 尺寸 8×8。这里保持完全一样的画法，只把数据换成本 mod 的“config 配方输出液体 + 镜像位”：
+     * 悬停落点上如果是 MRF 建筑，就取它自己的配置；空地放置虚影则取方块自身的 lastConfig。
      */
     @Override
     public void drawOverlay(float x, float y, int rotation){
@@ -626,15 +646,26 @@ public class MultiRecipeFactory extends GenericCrafter{
             Building build = tile == null ? null : tile.build;
             if(build instanceof MultiRecipeFactoryBuild mr && build.block instanceof MultiRecipeFactory hoveredFactory){
                 outputs = hoveredFactory.previewOutputLiquids(mr);
-                mask = mr.liquidMirror;
+                mask = mirrorMaskOf(mr.config());
                 factory = hoveredFactory;
             }
         }
 
-        if(outputs == null || outputs.size == 0){
+        // 空地上的放置虚影没有建筑可读，按该方块自己的 lastConfig 取配方；
+        // 这样配置面板里选中的配方会直接反映到输出图标，而不是读运行时 recipeIndex。
+        if(outputs == null){
+            Object config = lastConfig;
+            outputs = previewOutputLiquidsForConfig(config);
+            mask = mirrorMaskOf(config);
+            factory = this;
+        }
+
+        // 已解析出配置配方但没有液体输出时不应回退到原版聚合输出，否则会画出别的配方的液体。
+        if(outputs == null){
             super.drawOverlay(x, y, rotation);
             return;
         }
+        if(outputs.size == 0) return;
 
         float off = size * 4f + 4f;
         for(int i = 0; i < outputs.size; i++){
@@ -2064,7 +2095,7 @@ public class MultiRecipeFactory extends GenericCrafter{
         }
 
         /**
-         * 配置界面：顶部 AUTO 开关，下方一行一个配方（输入图标 → 输出图标 + 选中指示灯）。
+         * 配置界面：顶部生产进度条、堆叠按钮组与 AUTO 开关，下方一行一个配方（输入图标 → 输出图标 + 选中指示灯）。
          * 点击已选中的配方会取消选择并恢复自动模式；打开面板时刷新一次，之后仅在状态变化时刷新。
          */
         @Override
@@ -2266,10 +2297,12 @@ public class MultiRecipeFactory extends GenericCrafter{
                 if (current == null) current = getDisplayRecipe();
                 return current == null ? "" : craftTimeText(current.craftTime);
             }, Pal.accent, () -> progress)).size(240f, 24f).padBottom(6f).row();
-            table.add(autoBtn).size(240f, 46f).padBottom(8f).row();
 
-            // 堆叠 / 降层按钮（只对可堆叠工厂出现）
+            // 堆叠 / 降层按钮（只对可堆叠工厂出现），放在 AUTO 按钮上方
             addStackButtons(table, logicButtons, baseDisabled);
+
+            // AUTO 开关放在堆叠按钮组下方
+            table.add(autoBtn).size(240f, 46f).padBottom(8f).row();
 
             // 逻辑控制提示：位于堆叠按钮组与配方列表之间，水平居中；不受控时整行高度为 0
             table.add(hintBox).growX().row();
