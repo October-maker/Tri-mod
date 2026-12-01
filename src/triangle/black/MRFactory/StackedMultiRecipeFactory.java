@@ -35,6 +35,7 @@ import mindustry.game.EventType.BlockBuildEndEvent;
 import mindustry.game.EventType.WorldLoadEvent;
 import mindustry.game.Team;
 import mindustry.gen.Building;
+import mindustry.input.Binding;
 import mindustry.logic.LAccess;
 import mindustry.gen.Icon;
 import mindustry.gen.Tex;
@@ -433,9 +434,10 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
         requirements = base.requirements;
         category = base.category;
         // 不能设为 hidden：原版 validPlace 会拒绝不可放置方块。
-        // 用 placeablePlayer=false 从建造菜单隐藏，同时保留替换放置能力。
+        // placeablePlayer 必须为 true：原版中键吸取的 PlacementFragment.unlocked() 会检查该字段。
+        // 建造菜单的隐藏改由 isVisible() 只在实际指向堆叠体时返回 true 实现。
         buildVisibility = base.buildVisibility;
-        placeablePlayer = false;
+        placeablePlayer = true;
         rotate = base.rotate;
         rotateDraw = base.rotateDraw;
         invertFlip = base.invertFlip;
@@ -463,6 +465,66 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
         localizedName = baseName + " ×" + layerCount;
         description = base.description;
         uiIcon = base.uiIcon;
+    }
+
+    /**
+     * 堆叠变体不进建造菜单，但中键吸取时原版必须通过 {@code tryBlock.isVisible()}。
+     * 因此只在鼠标实际指向该变体（包括正在建造的 ConstructBuild.current）时返回 true；
+     * 这样 {@code getUnlockedByCategory()} 不会把变体列进分类列表。
+     */
+    @Override
+    public boolean isVisible(){
+        if(baseFactory == null || Vars.state == null || Vars.world == null || Core.input == null){
+            return false;
+        }
+        // 只在本次“中键吸取”的同一帧暴露；正常浏览时仍完全隐藏在建造菜单/分类列表之外。
+        if(!Core.input.keyTap(Binding.pick)){
+            return false;
+        }
+        if(!super.isVisible()){
+            return false;
+        }
+
+        Building hovered = Vars.world.buildWorld(Core.input.mouseWorldX(), Core.input.mouseWorldY());
+        Block actual = hovered instanceof ConstructBlock.ConstructBuild construct ? construct.current : hovered == null ? null : hovered.block;
+        if(actual == this) return true;
+
+        // 原版 updatePick 会优先取鼠标下的建造计划；计划里的堆叠变体也要能吸取。
+        if(Vars.player != null && Vars.player.unit() != null){
+            for(BuildPlan plan : Vars.player.unit().plans()){
+                if(!plan.breaking && plan.block == this && bounds(plan.x, plan.y, Tmp.r2).contains(Core.input.mouseWorld())){
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 堆叠体不通过 {@link #isVisible()} 暴露在菜单里，但仍然是合法的放置目标：
+     * 升级替换会直接把 BuildPlan 换成变体，原版 validPlace 只认 isPlaceable()。
+     * 这里跳过 isVisible()，保留原版的封禁与环境判定。
+     */
+    @Override
+    public boolean isPlaceable(){
+        if(Vars.state == null) return super.isPlaceable();
+        return (!isBanned() || Vars.state.rules.editor) && supportsEnv(Vars.state.rules.env);
+    }
+
+    /** 变体没有走研究解锁；中键吸取的 unlocked() 需要跟基础工厂保持一致。 */
+    @Override
+    public boolean unlockedNowHost(){
+        return baseFactory != null ? baseFactory.unlockedNowHost() : super.unlockedNowHost();
+    }
+
+    @Override
+    public boolean environmentBuildable(){
+        return baseFactory != null ? baseFactory.environmentBuildable() : super.environmentBuildable();
+    }
+
+    @Override
+    public boolean supportsEnv(int env){
+        return baseFactory != null ? baseFactory.supportsEnv(env) : super.supportsEnv(env);
     }
 
     @Override
@@ -1056,7 +1118,7 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
 
         @Override
         public int getMaximumAccepted(Item item){
-            return Math.max(0, itemCapacity - (items == null ? 0 : items.get(item)));
+            return itemCapacity;
         }
 
         @Override
@@ -1601,7 +1663,9 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
                 LayerState layer = layers.get(i);
                 Table panel = new Table(Tex.button);
                 panel.top().left().margin(4f);
-                panel.add(Core.bundle.format("tri.stack.layer", i + 1)).left().pad(4).row();
+                Label layerLabel = new Label(Core.bundle.format("tri.stack.layer", i + 1));
+                layerLabel.touchable = Touchable.disabled;
+                panel.add(layerLabel).left().pad(4).row();
 
                 // 该层的提示 / 超控按钮（徽标文案带层号）；点击切该层超控并保存
                 Runnable[] layerRefresh = {null};
@@ -1655,13 +1719,15 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
                 });
                 // 该层的生产进度条：读取 layer.progress(0..1)，放在 AUTO 按钮上方；
                 // 每层独立一条，与各自的生产线程一一对应；文字同样取当前配方的生产时长。
-                panel.add(new MultiRecipeFactory.LoopingBar(() -> {
+                MultiRecipeFactory.LoopingBar progressBar = new MultiRecipeFactory.LoopingBar(() -> {
                     int idx = layer.auto ? layer.recipeIndex : layer.selectedIndex;
                     Recipe current = idx >= 0 && idx < recipes.size
                         ? recipes.get(idx)
                         : (recipes.isEmpty() ? null : recipes.first());
                     return current == null ? "" : MultiRecipeFactory.craftTimeText(current.craftTime);
-                }, Pal.accent, () -> layer.progress)).size(240f, 24f).padBottom(4f).row();
+                }, Pal.accent, () -> layer.progress);
+                progressBar.touchable = Touchable.disabled;
+                panel.add(progressBar).size(240f, 24f).padBottom(4f).row();
                 panel.add(autoBtn).size(240f, 46f).padBottom(6f).row();
                 // 该层提示按钮位于 AUTO 与配方列表之间，不占用高度时整行为 0
                 panel.add(hint.box).growX().row();
@@ -1756,18 +1822,12 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
                 // 竖直排列保留固定高度和纵向滚动；宽度由内部面板列表的自然宽度决定。
                 pane.setScrollingDisabled(true, false);
                 pane.setFadeScrollBars(false);
-                // 鼠标在面板内时让它接管滚轮，离开面板立即解除滚动/键盘焦点，
-                // 这样滚轮可以重新交给世界视野缩放，而不是被配置面板持续捕获。
-                pane.addListener(new InputListener(){
-                    @Override
-                    public void enter(InputEvent event, float x, float y, int pointer, Element fromActor){
-                        if(Core.scene != null) Core.scene.setScrollFocus(pane);
-                    }
-
-                    @Override
-                    public void exit(InputEvent event, float x, float y, int pointer, Element toActor){
-                        // unfocus 会同时清掉落在该面板及子元素上的 scrollFocus / keyboardFocus
-                        if(Core.scene != null) Core.scene.unfocus(pane);
+                pane.setOverscroll(false, false);
+                // 与载荷源 ItemSelection 一致：鼠标离开面板时只释放滚轮焦点，
+                // 不调用 Scene.unfocus，避免连带取消 ScrollPane 正在使用的 touch focus。
+                pane.exited(() -> {
+                    if(Core.scene != null && pane.hasScroll()){
+                        Core.scene.setScrollFocus(null);
                     }
                 });
                 verticalScrollPane = pane;

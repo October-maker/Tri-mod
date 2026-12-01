@@ -871,6 +871,7 @@ public class MultiRecipeFactory extends GenericCrafter{
     public void setBars() {
         super.setBars();
         removeBar("liquid");
+        removeBar("items");
 
         recipes.each(recipe -> {
             recipe.inputLiquid.each(stack -> addLiquidBar(stack.liquid));
