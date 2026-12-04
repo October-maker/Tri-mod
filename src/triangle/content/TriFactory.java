@@ -390,7 +390,7 @@ public class TriFactory {
             rotate = false;
             drawArrow = false;
             liquidCapacity = 320;
-            requirements(Category.power , with(TriItems.TiAlloy,125,TriItems.FeSteel,105,TriItems.Cu,60,TriItems.MonocrystallineSi,30));
+            requirements(Category.crafting , with(TriItems.TiAlloy,125,TriItems.FeSteel,105,TriItems.Cu,60,TriItems.MonocrystallineSi,30));
             drawer = new DrawMulti(
                     new DrawDefault(),
                     new DrawFlame()

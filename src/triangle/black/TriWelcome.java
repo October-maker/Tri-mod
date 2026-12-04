@@ -9,15 +9,20 @@ import arc.math.Interp;
 import arc.math.geom.Vec2;
 import arc.scene.actions.Actions;
 import arc.scene.event.Touchable;
+import arc.scene.style.TextureRegionDrawable;
 import arc.scene.ui.CheckBox;
 import arc.scene.ui.Image;
 import arc.scene.ui.Label;
 import arc.scene.ui.TextButton;
 import arc.scene.ui.layout.Table;
 import arc.util.*;
+import mindustry.Vars;
 import mindustry.game.EventType.*;
+import mindustry.gen.Icon;
+import mindustry.mod.Mods.LoadedMod;
 import mindustry.ui.Styles;
 import triangle.black.TMail.TriMainMenuButton;
+import triangle.triangle;
 
 /**
  * 三角模组启动欢迎界面（入场动画 + 欢迎内容）的唯一入口。
@@ -61,7 +66,53 @@ public class TriWelcome{
     private static final String SEGMENT_REMIND = "[#FF0000]"; // 免责声明
     private static final String SEGMENT_END = "[yellow]";     // 简报结束
 
+    /** 模组 GitHub 主页兜底地址（模组元信息里取不到 repo 时使用，与 mod.hjson 保持一致）。 */
+    private static final String GITHUB_FALLBACK = "https://github.com/October-maker/Tri-mod";
+
     private TriWelcome(){}
+
+    /**
+     * 模组 GitHub 主页地址：优先读 mod.hjson 的 {@code repo} 字段（形如 "作者/仓库"），
+     * 取不到时回退到 {@link #GITHUB_FALLBACK}，避免仓库改名后两处地址不一致。
+     */
+    private static String repoUrl(){
+        try{
+            LoadedMod mod = Vars.mods.getMod(triangle.class);
+            if(mod != null && mod.meta != null && mod.meta.repo != null && !mod.meta.repo.trim().isEmpty()){
+                return "https://github.com/" + mod.meta.repo.trim();
+            }
+        }catch(Throwable ignored){
+            // 模组信息未就绪/异常：走兜底地址，不影响欢迎界面
+        }
+        return GITHUB_FALLBACK;
+    }
+
+    /** 模组 GitHub Wiki 地址（仓库主页 + /wiki）。 */
+    private static String repoWikiUrl(){
+        return repoUrl() + "/wiki";
+    }
+
+    /** 用系统默认浏览器打开链接；打开失败时不做任何提示（不影响欢迎界面交互）。 */
+    private static void openUrl(String url){
+        Core.app.openURI(url);
+    }
+
+    /**
+     * 生成带图标的文本按钮：图标在左、文字在右（与 Tmail 按钮的排布一致）。
+     * TextButton 的 label 是独立字段，清空子节点后仍可重新加入，因此这里直接复用它。
+     */
+    private static TextButton iconButton(String text, arc.scene.style.Drawable icon, float iconSize){
+        TextButton button = new TextButton(text, Styles.defaultt);
+        button.clearChildren();
+        button.add(new Image(icon)).size(iconSize).padRight(8);
+        button.add(button.getLabel());
+        return button;
+    }
+
+    /** 同上，贴图版本（如 Tmail 的独立纹理）：包成 Drawable 后复用同一套排布。 */
+    private static TextButton iconButton(String text, TextureRegion icon, float iconSize){
+        return iconButton(text, new TextureRegionDrawable(icon), iconSize);
+    }
 
     /**
      * 给段落补默认颜色：段首（跳过空白/换行后）已有 {@code [标记} 时原样保留（兼容旧版 bundle 排版），
@@ -200,7 +251,8 @@ public class TriWelcome{
 
     /**
      * 在 TriLogo 滑到停靠位后构建欢迎内容：先把 intro 切为可交互（模态），
-     * 再在其下方依次添加文本 table（打字机效果）与按钮 table（第一行“下次启动不再显示”开关 + 按钮整组滑入）。
+     * 再在其下方依次添加文本 table（打字机效果）与按钮 table
+     * （开关 + GitHub/Wiki 链接 + 邮件/知道了，整组滑入）。
      * 作为独立方法，便于在动画进行到合适的时候（TriLogo 到位时）统一触发。
      *
      * @param intro 欢迎界面容器（TriLogo 所在 table，保留不消失）
@@ -211,7 +263,7 @@ public class TriWelcome{
      * @param btnW 按钮宽
      * @param btnH 按钮高
      * @param checkGap 开关行到按钮行的间距
-     * @param btnCy 按钮行中心 y（按钮 table 以第二行（按钮行）为基准定位）
+     * @param btnCy 按钮行中心 y（按钮 table 以最后一行（邮件/知道了）为基准定位）
      * @param open 欢迎文案第一段（bundle）
      * @param word 欢迎文案第二段（bundle）
      * @param remind 欢迎文案第三段（bundle）
@@ -261,9 +313,10 @@ public class TriWelcome{
         intro.add(textBox);
 
         // ---------- 按钮 table：控制按钮们滑入 ----------
-        // 两行结构：第一行“下次启动不再显示”开关，第二行两按钮（邮件、知道了）；
+        // 三行结构：第一行“下次启动不再显示”开关；第二行三个按钮（GitHub 主页 / GitHub Wiki / 邮件）；
+        // 第三行“行”按钮单独居中（固定为最后一行，按钮行的定位基准不变）。
         // 开关样式与写入逻辑与设置页共用 STARTUP_DIALOG_KEY（勾选状态 = 设置值的反相）；
-        // 两按钮固定在 table 内（不各自移动），按钮 table 整体从屏幕下方外先快后慢滑入正确位置
+        // 按钮固定在 table 内（不各自移动），按钮 table 整体从屏幕下方外先快后慢滑入正确位置
         Table buttons = new Table();
         intro.add(buttons);
 
@@ -271,24 +324,30 @@ public class TriWelcome{
         CheckBox check = new CheckBox(Core.bundle.get("tri.startup.dialog.hide"));
         check.update(() -> check.setChecked(!Core.settings.getBool(STARTUP_DIALOG_KEY, true)));
         check.changed(() -> Core.settings.put(STARTUP_DIALOG_KEY, !check.isChecked()));
-        buttons.add(check).colspan(2).center().padBottom(checkGap);
+        buttons.add(check).colspan(3).center().padBottom(checkGap);
         buttons.row();
 
-        // 第二行：邮件按钮（Tmail 图标 + 文本，样式与原一致）
-        TextButton mail = new TextButton(Core.bundle.get("tri.mail.button"), Styles.defaultt);
-        mail.clearChildren();
-        // 图标与文字之间留出恰当间距（与 TriMainMenuButton 构造一致）
-        mail.add(new Image(TriDrawIcon.tex("Tmail"))).size(32f).padRight(8);
-        mail.add(mail.getLabel());
-        mail.clicked(TriMainMenuButton::showInfo);
-        buttons.add(mail).size(btnW, btnH);
+        // 第二行：三个按钮同一行（均带图标：GitHub 主页 / GitHub Wiki 用原版 GitHub 图标）
+        float rowGap = 10f; // 同一行按钮之间的水平间距
+        TextButton github = iconButton(Core.bundle.get("tri.github.button"), Icon.github, 28f);
+        github.clicked(() -> openUrl(repoUrl()));
+        buttons.add(github).size(btnW, btnH).padRight(rowGap);
 
-        // 知道了（关闭欢迎界面）
+        TextButton wiki = iconButton(Core.bundle.get("tri.wiki.button"), Icon.github, 28f);
+        wiki.clicked(() -> openUrl(repoWikiUrl()));
+        buttons.add(wiki).size(btnW, btnH).padRight(rowGap);
+
+        // 邮件按钮（Tmail 图标 + 文本，样式与原一致）
+        TextButton mail = iconButton(Core.bundle.get("tri.mail.button"), TriDrawIcon.tex("Tmail"), 32f);
+        mail.clicked(TriMainMenuButton::showInfo);
+        buttons.add(mail).size(btnW, btnH).row();
+
+        // 第三行：“行”（关闭欢迎界面）单独一行，跨满整行居中
         TextButton close = new TextButton(get, Styles.defaultt);
         close.clicked(intro::remove);
-        buttons.add(close).size(btnW, btnH);
+        buttons.add(close).colspan(3).center().size(btnW, btnH);
 
-        // 先按内容布局（pack），再手动定位：水平居中于屏幕；垂直以第二行（按钮行）中心对齐 btnCy
+        // 先按内容布局（pack），再手动定位：水平居中于屏幕；垂直以最后一行（“行”按钮）中心对齐 btnCy
         buttons.pack();
         float bw = buttons.getWidth(), bh = buttons.getHeight();
         buttons.setPosition(cx - bw / 2f, -bh - START_MARGIN); // 起始：整张 table 位于屏幕下方外
