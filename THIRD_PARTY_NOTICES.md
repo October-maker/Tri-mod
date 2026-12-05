@@ -21,7 +21,7 @@ The following textures were drawn by **ZL洋葱** and are used in this project u
   delivery; no artistic changes were made by this project. Any later edits are
   traceable through the repository history.
 
-- **Related image files：**
+- **Related image files:**
 
 | Listed asset | Repository file(s) |
 |---|---|
@@ -62,21 +62,22 @@ The following textures were drawn by **ZL洋葱** and are used in this project u
 refined version are used under CC BY 4.0; attribution is given to both
 creators for this file.
 
-## CH不太懒 — all rights reserved
+## CH不太懒 — artwork
 
-The following texture sets were drawn by **CH不太懒**. The author could not be
-contacted and no public author page was found at the time of this notice.
-Accordingly, **all rights remain with CH不太懒**. These textures are **not**
-licensed under this project's CC BY 4.0 grant, and this notice does not grant
-any permission to copy, modify, or redistribute them beyond their inclusion in
-this project.
+The following textures were drawn by **CH不太懒**.
 
-- **Creator:** CH不太懒
+- **Creator / attribution name:** CH不太懒
 - **Copyright:** CH不太懒
-- **License:** All rights reserved (no license granted)
-- **Source:** Assets supplied to this project; no public author page available
-  at the time of this notice
-- **Related image files:**
+- **License:** CC BY 4.0
+- **License text:** <https://creativecommons.org/licenses/by/4.0/legalcode>
+- **License summary:** <https://creativecommons.org/licenses/by/4.0/>
+- **Source:** Artwork supplied directly by CH不太懒 to this project
+- **Authorization:** CH不太懒 has expressly authorized these textures under
+  CC BY 4.0.
+- **Changes:** Only file organization and filenames differ from the original
+  delivery; no artistic changes were made by this project. Any later edits are
+  traceable through the repository history.
+- **Texture files:**
   - `assets/sprites/factory/SAbsorptionTower/SAbsorptionTower.png`
   - `assets/sprites/factory/SAbsorptionTower/SAbsorptionTower-bottom.png`
   - `assets/sprites/factory/SAbsorptionTower/SAbsorptionTower-glow.png`
