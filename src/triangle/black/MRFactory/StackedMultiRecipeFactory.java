@@ -30,12 +30,18 @@ import arc.util.Tmp;
 import arc.util.io.Reads;
 import arc.util.io.Writes;
 import mindustry.Vars;
+import mindustry.core.World;
 import mindustry.entities.units.BuildPlan;
 import mindustry.game.EventType.BlockBuildEndEvent;
+import mindustry.game.EventType.Trigger;
 import mindustry.game.EventType.WorldLoadEvent;
+import mindustry.game.Schematic;
 import mindustry.game.Team;
 import mindustry.gen.Building;
 import mindustry.input.Binding;
+import mindustry.input.DesktopInput;
+import mindustry.input.PlaceMode;
+import mindustry.input.Placement;
 import mindustry.logic.LAccess;
 import mindustry.gen.Icon;
 import mindustry.gen.Tex;
@@ -79,6 +85,11 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
     private static final IntMap<Block> downPending = new IntMap<>();
     /** 降层标记的容量上限；超过说明有标记再也不会被消费，直接整表清空。 */
     private static final int downPendingLimit = 256;
+
+    /** 复制蓝图期间临时放行 isVisible()；只在 {@link #schematicCopy()} 的同步调用窗口内为真。 */
+    private static boolean schematicCopyAllowed;
+    /** 按住 F（Binding.schematicSelect）的起点格子；-1 表示当前没有进行中的选取。 */
+    private static int schematicStartX = -1, schematicStartY = -1;
 
     /** 旧建筑的状态快照：库存 + 各层配方状态，全部是纯数据，不含任何实体引用。 */
     public static class Snapshot{
@@ -128,7 +139,135 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
         Events.on(WorldLoadEvent.class, event -> {
             downPending.clear();
             pending.clear();
+            schematicStartX = schematicStartY = -1;
         });
+
+        // 中键吸取：原版 PlacementFragment.updatePick 要求 tryBlock.isVisible()，
+        // 而堆叠变体必须对建造菜单永久不可见，所以这里单独复刻同一套取块逻辑。
+        Events.run(Trigger.update, StackedMultiRecipeFactory::middlePick);
+
+        // 按住 F 复制蓝图（复制端）：原版 Schematics.create 也按 isVisible() 过滤，
+        // 堆叠变体会被整块丢掉；选区里含变体时由这里接管，其余情况仍交给原版。
+        // 读取端（useSchematic -> toPlans）的同一过滤由 inSchematicConversion() 放行。
+        Events.run(Trigger.update, StackedMultiRecipeFactory::schematicCopy);
+    }
+
+    /**
+     * 原版中键吸取（{@code PlacementFragment.updatePick}）的等价实现，只处理堆叠变体。
+     *
+     * <p>基础 MRF 的 isVisible() 为真，仍由原版处理；这里不抢它的活，
+     * 只有取到的方块是堆叠变体时才接管，避免一次中键被处理两遍。
+     */
+    private static void middlePick(){
+        if(Vars.state == null || !Vars.state.isGame() || Vars.world == null || Vars.player == null
+            || Vars.player.unit() == null || Vars.control == null || Vars.control.input == null){
+            return;
+        }
+        if(Core.scene == null || Core.scene.hasDialog()) return;
+        if(Vars.control.input.commandMode || !Vars.player.isBuilder()) return;
+        if(!Core.input.keyTap(Binding.pick)) return;
+
+        Tile tile = Vars.world.tileWorld(Core.input.mouseWorldX(), Core.input.mouseWorldY());
+        if(tile == null) return;
+
+        Building build = tile.build;
+        // 雾里的建筑不能吸取。
+        if(build != null && build.inFogTo(Vars.player.team())){
+            build = null;
+        }
+
+        Block tryBlock = build == null ? null : build instanceof ConstructBlock.ConstructBuild construct ? construct.current : build.block;
+        Object tryConfig = build == null || !build.block.copyConfig ? null : build.config();
+
+        // 与 updatePick 一致：鼠标下的建造计划优先于实际方块。
+        for(BuildPlan req : Vars.player.unit().plans()){
+            if(!req.breaking && req.block.bounds(req.x, req.y, Tmp.r1).contains(Core.input.mouseWorld())){
+                tryBlock = req.block;
+                tryConfig = req.config;
+                break;
+            }
+        }
+
+        if(!(tryBlock instanceof StackedMultiRecipeFactory stacked) || stacked.baseFactory == null) return;
+
+        // tryBlock.lastConfig 先赋值，再选中方块：后续放置计划会通过 nextConfig() 取到这份配置。
+        stacked.lastConfig = tryConfig;
+        Vars.control.input.block = stacked;
+        stacked.onPicked(tile);
+    }
+
+    /**
+     * 原版“按住 F 复制蓝图”（{@code DesktopInput.pollInputPlayer} + {@code Schematics.create}）的补充实现。
+     *
+     * <p>原版 {@code create} 与 {@code toPlans} 都用 {@code isVisible()} 过滤方块，
+     * 而堆叠变体必须对建造菜单永久隐藏，于是整块变体会被丢掉。这里只在
+     * “选区里确实含堆叠变体”时接管，其余情况完全交给原版，避免影响普通复制。
+     *
+     * <p>接管时把 {@code create} 与 {@code useSchematic} 放进同一个同步窗口里临时放行
+     * {@code isVisible()}（窗口不跨帧，UI 重建拿不到它），这样变体既能算进选区边界，
+     * 也能通过 {@code toPlans} 的隐藏过滤进入放置计划；其它隐藏方块仍按原版规则被过滤。
+     */
+    private static void schematicCopy(){
+        if(Core.scene == null) return;
+
+        // 记录起点。不依赖原版的 schemX/schemY，避免本监听器与 DesktopInput.update 的先后顺序影响结果。
+        if(Core.input.keyTap(Binding.schematicSelect)
+            && !Core.scene.hasKeyboard()
+            && Vars.state != null && Vars.state.isGame()
+            && Vars.world != null && Vars.player != null && !Vars.player.dead()
+            && Vars.control != null && Vars.control.input instanceof DesktopInput desktop
+            && desktop.mode != PlaceMode.breaking){
+            schematicStartX = World.toTile(Core.input.mouseWorld().x);
+            schematicStartY = World.toTile(Core.input.mouseWorld().y);
+        }
+
+        if(!Core.input.keyRelease(Binding.schematicSelect) || schematicStartX == -1 || schematicStartY == -1) return;
+
+        int x = schematicStartX, y = schematicStartY;
+        schematicStartX = schematicStartY = -1;
+
+        if(Vars.state == null || !Vars.state.isGame() || Vars.world == null || Vars.player == null
+            || Vars.player.dead() || Vars.control == null || !(Vars.control.input instanceof DesktopInput input)) return;
+        if(Core.scene.hasDialog() || Core.scene.hasKeyboard() || input.locked()) return;
+        // 与原版一致：正在拉线放置/拆除时不抢这次释放。
+        if(input.selectX != -1 || input.selectY != -1) return;
+
+        int x2 = World.toTile(Core.input.mouseWorld().x);
+        int y2 = World.toTile(Core.input.mouseWorld().y);
+
+        Placement.NormalizeResult area = Placement.normalizeArea(x, y, x2, y2, 0, false, Vars.maxSchematicSize);
+        if(!containsStackedVariant(area.x, area.y, area.x2, area.y2)) return;
+
+        // 清掉原版的选取起点：若本监听器先于 DesktopInput.update 执行，原版就不会再生成一份不含变体的蓝图。
+        input.schemX = -1;
+        input.schemY = -1;
+
+        // create() 与 useSchematic() 都是同步调用，窗口不跨帧；窗口内只放行堆叠变体，
+        // 其它隐藏方块仍按原版 checkHidden 规则被过滤掉。
+        schematicCopyAllowed = true;
+        try{
+            Schematic schem = Vars.schematics.create(x, y, x2, y2);
+            input.lastSchematic = schem.tiles.isEmpty() ? null : schem;
+            if(input.lastSchematic != null){
+                input.useSchematic(schem, true);
+            }
+        }finally{
+            schematicCopyAllowed = false;
+        }
+    }
+
+    /** 选区里是否至少有一个“对玩家可见”的堆叠变体建筑（含建造中的 ConstructBuild）。 */
+    private static boolean containsStackedVariant(int x, int y, int x2, int y2){
+        Team team = Vars.player.team();
+        for(int cx = x; cx <= x2; cx++){
+            for(int cy = y; cy <= y2; cy++){
+                Building build = Vars.world.build(cx, cy);
+                if(build == null || !build.isDiscovered(team) || !build.wasVisible) continue;
+                Block block = build instanceof ConstructBlock.ConstructBuild construct ? construct.current : build.block;
+                if(block instanceof StackedMultiRecipeFactory) return true;
+            }
+        }
+        return false;
     }
 
     public final MultiRecipeFactory baseFactory;
@@ -434,8 +573,9 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
         requirements = base.requirements;
         category = base.category;
         // 不能设为 hidden：原版 validPlace 会拒绝不可放置方块。
-        // placeablePlayer 必须为 true：原版中键吸取的 PlacementFragment.unlocked() 会检查该字段。
-        // 建造菜单的隐藏改由 isVisible() 只在实际指向堆叠体时返回 true 实现。
+        // placeablePlayer 必须为 true：原版 PlacementFragment.unlocked() 会检查该字段，
+        // 顶栏的方块名、“?” 按钮都依赖它；建造菜单的隐藏由下面的 isVisible() 负责
+        // （除了复制蓝图那一次同步调用，恒为 false）。
         buildVisibility = base.buildVisibility;
         placeablePlayer = true;
         rotate = base.rotate;
@@ -468,33 +608,53 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
     }
 
     /**
-     * 堆叠变体不进建造菜单，但中键吸取时原版必须通过 {@code tryBlock.isVisible()}。
-     * 因此只在鼠标实际指向该变体（包括正在建造的 ConstructBuild.current）时返回 true；
-     * 这样 {@code getUnlockedByCategory()} 不会把变体列进分类列表。
+     * 堆叠变体不进入建造菜单，只在“蓝图相关”的同步调用窗口里临时放行。
+     *
+     * <p>原版 {@code getUnlockedByCategory} / {@code getByCategory} 都以 {@code isVisible()} 为过滤条件，
+     * 恒为 false 就不会把变体插进分类表；{@code PlacementFragment} 的顶栏名称显示只走
+     * {@code unlocked()}（不检查该字段），所以隐藏之后仍能正常显示“基础名 ×N”。
+     *
+     * <p>原版 {@code updatePick} 也要求该值为真，因此中键吸取改由 {@link #middlePick()} 自行处理。
+     *
+     * <p>蓝图有两处会被 {@code isVisible()} 过滤，必须分别放行，否则复制/分享出去的蓝图会缺块：
+     * <ul>
+     *   <li>复制端：{@code Schematics.create} 采样世界时按可见性取块 —— 由 {@link #schematicCopy()}
+     *       的同步窗口 {@link #schematicCopyAllowed} 覆盖；</li>
+     *   <li>读取端：蓝图码导入后，在蓝图列表里点选会走 {@code useSchematic -> Schematics.toPlans(checkHidden=true)}，
+     *       第 301 行的 {@code !block.isVisible()} 会把变体整块剔除 —— 由 {@link #inSchematicConversion()} 覆盖。</li>
+     * </ul>
+     * 两个窗口都不跨越帧，{@code rebuildCategory} 不会在窗口内执行。
      */
     @Override
     public boolean isVisible(){
-        if(baseFactory == null || Vars.state == null || Vars.world == null || Core.input == null){
-            return false;
-        }
-        // 只在本次“中键吸取”的同一帧暴露；正常浏览时仍完全隐藏在建造菜单/分类列表之外。
-        if(!Core.input.keyTap(Binding.pick)){
-            return false;
-        }
-        if(!super.isVisible()){
-            return false;
-        }
+        return schematicCopyAllowed || inSchematicConversion();
+    }
 
-        Building hovered = Vars.world.buildWorld(Core.input.mouseWorldX(), Core.input.mouseWorldY());
-        Block actual = hovered instanceof ConstructBlock.ConstructBuild construct ? construct.current : hovered == null ? null : hovered.block;
-        if(actual == this) return true;
-
-        // 原版 updatePick 会优先取鼠标下的建造计划；计划里的堆叠变体也要能吸取。
-        if(Vars.player != null && Vars.player.unit() != null){
-            for(BuildPlan plan : Vars.player.unit().plans()){
-                if(!plan.breaking && plan.block == this && bounds(plan.x, plan.y, Tmp.r2).contains(Core.input.mouseWorld())){
-                    return true;
-                }
+    /**
+     * 当前调用栈是否正处于“蓝图 → 放置计划”的转换里。
+     *
+     * <p>原版 {@code Schematics.toPlans(schem, x, y, true)} 用 {@code !block.isVisible()} 过滤隐藏方块，
+     * 而堆叠变体为了不进建造菜单必须恒隐藏，于是“复制蓝图码 → 粘贴 → 列表点选”时整块丢失（空块）。
+     * 原版只有 {@code InputHandler.useSchematic} 会调用 {@code toPlans}，因此这里只在
+     * {@code useSchematic} / {@code toPlans} 的同步调用栈内临时放行；菜单重建、顶栏、中键拾取
+     * 都不在这条栈里，变体仍然不可见。
+     *
+     * <p>同时匹配 {@code useSchematic} 与 {@code toPlans} 两个锚点：JIT 内联掉其中一帧时另一个仍能命中。
+     * 只按类名/方法名匹配，不依赖具体行号。
+     */
+    private static boolean inSchematicConversion(){
+        StackTraceElement[] stack = new Throwable().getStackTrace();
+        int limit = Math.min(stack.length, 24);
+        for(int i = 0; i < limit; i++){
+            StackTraceElement frame = stack[i];
+            String cls = frame.getClassName();
+            String method = frame.getMethodName();
+            if(cls.equals("mindustry.game.Schematics")
+                && (method.equals("toPlans") || method.startsWith("lambda$toPlans"))){
+                return true;
+            }
+            if(cls.startsWith("mindustry.input.") && method.equals("useSchematic")){
+                return true;
             }
         }
         return false;
@@ -515,6 +675,21 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
     @Override
     public boolean unlockedNowHost(){
         return baseFactory != null ? baseFactory.unlockedNowHost() : super.unlockedNowHost();
+    }
+
+    /**
+     * 蓝图转放置计划时（{@code Schematics.toPlans}）会用 {@code unlockedNow()} 过滤，
+     * 变体是运行时生成的独立内容对象，必须显式跟随基础工厂，否则战役模式下会被整块丢掉。
+     */
+    @Override
+    public boolean unlockedNow(){
+        return baseFactory != null ? baseFactory.unlockedNow() : super.unlockedNow();
+    }
+
+    /** 同 {@link #unlockedNow()}：蓝图保存/装载等路径读的是 unlocked()。 */
+    @Override
+    public boolean unlocked(){
+        return baseFactory != null ? baseFactory.unlocked() : super.unlocked();
     }
 
     @Override
