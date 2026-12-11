@@ -17,12 +17,14 @@ import mindustry.type.Item;
  * bauxite=铝土矿，kaolin=高岭土，Fe2O3=氧化铁，FeSO4=绿矾（七水硫酸亚铁），
  * NaHSO4=硫酸氢钠，NaCl=盐（氯化钠），NaOH=烧碱（氢氧化钠），S=硫磺，TNT=三硝基甲苯，
  * SiSand=石英砂，MonocrystallineSi=单晶硅棒，USY=超稳 Y 型分子筛，USYmolecularSieve=USY 分子筛，
- * PE=聚乙烯，chip4004=基本集成电路。
+ * PE=聚乙烯，chip4004=基本集成电路，wafer=晶圆（芯片链中间物）。
  */
 public class TriItems {
 
     // ---- 矿物、中间产物与合金 ----
     public static Item I,Ti,chip4004,S,VTiFe,NaHSO4,bauxite,Al,Fe2O3,FeSteel,SSteel,FeSO4,V2O5,V,TiAlloy,WSteel,SiSand,MonocrystallineSi,Pt,kaolin,USYmolecularSieve,USY,TNT,NaCl,Cu,Co,Cr,copperCo,NaOH,Ni,NiOre,CoPrecipitation,WC,chromite,PE;
+    // ---- 集成电路链 ----
+    public static Item wafer;
 
     // ---- 弹药与爆炸物（供炮塔及多配方工厂使用） ----
     // LHESH=小口径碎甲弹，LHEAT=小口径破甲弹，BHE=大口径高爆弹，BHEAT=大口径破甲弹，
@@ -64,6 +66,7 @@ public class TriItems {
         WBullet = new Item("WBullet",Color.valueOf("9F9F9F"));
         SiSand = new Item("SiSand",Color.valueOf("DFDFDF"));
         MonocrystallineSi = new Item("MonocrystallineSi",Color.valueOf("808080"));
+        wafer = new Item("wafer",Color.valueOf("9FB6C9"));
         Pt = new Item("Pt",Color.valueOf("E0E0E0"));
         kaolin = new Item("kaolin",Color.valueOf("F0F0F0"));
         USYmolecularSieve = new Item("USYmolecularSieve",Color.valueOf("E0C0A0"));

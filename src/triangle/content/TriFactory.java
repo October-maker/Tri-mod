@@ -33,7 +33,8 @@ import static mindustry.type.ItemStack.with;
  * <p>普通工厂只在此创建空实例，具体数值与配方由
  * {@code assets/content/blocks/factory/**} 下的同名 JSON 覆盖；
  * 多配方工厂（{@link MultiRecipeFactory}）的配方则在 {@link #load()} 内用 Java 声明。
- * 石油化工线已拆分到 {@link TriOilFactory}，由 {@link #load()} 调用其 {@code load()}。
+ * 石油化工线已拆分到 {@link TriOilFactory}，由 {@link #load()} 调用其 {@code load()}；
+ * 基础集成电路（芯片）两步产线也在本类内声明。
  */
 public class TriFactory {
 
@@ -55,6 +56,8 @@ public class TriFactory {
     // ---- 多配方工厂（配方在 Java 中声明） ----
     public static MultiRecipeFactory BulletFactory,liquidFillingMachine,liquidPourer,WSteelMixingFurnace,WCarbideFurnace,alkalineElectrolyzer;
     public static MultiRecipeFactory boiler;
+    // ---- 基础集成电路（芯片）生产线 ----
+    public static MultiRecipeFactory waferFabricationPlant,lithographyFab;
 
     /** 创建全部工厂方块并声明多配方工厂的配方（由 {@code triangle.loadContent()} 调用）。 */
     public static void load(){
@@ -523,6 +526,86 @@ public class TriFactory {
         StackedMultiRecipeFactory.registerVariants(BulletFactory);
         StackedMultiRecipeFactory.registerVariants(liquidFillingMachine);
         StackedMultiRecipeFactory.registerVariants(liquidPourer);
+
+        // ① 晶圆制备厂（3×3）：3 秒一批，1 根硅棒 → 12 片晶圆（0.333 棒/s、4 片/s）。
+        waferFabricationPlant = new MultiRecipeFactory("waferFabricationPlant"){{
+            size = 3;
+            health = 160;
+            itemCapacity = 80;
+            liquidCapacity = 60;
+            squareSprite = true;
+            buildCostMultiplier = 0.8f;
+            researchCost = with(
+                    TriItems.Cu, 450,
+                    TriItems.TiAlloy, 250,
+                    TriItems.FeSteel, 150
+            );
+            requirements(Category.crafting, with(
+                    TriItems.Cu, 55,
+                    TriItems.TiAlloy, 40,
+                    TriItems.FeSteel, 25
+            ));
+            drawer = new DrawMulti(
+                    new DrawDefault(),
+                    glow("FFFFFF66")
+            );
+            updateEffect = Fx.none;
+            recipes.add(new Recipe(){{
+                inputItem.add(new ItemStack(TriItems.MonocrystallineSi, 1));
+                // 液体按每秒流量计：水 0.4/s、硫酸 0.05/s
+                inputLiquid.add(new LiquidStack(Liquids.water, 0.4f));
+                inputLiquid.add(new LiquidStack(TriLiquids.H2SO4, 0.05f));
+                outputItem.add(new ItemStack(TriItems.wafer, 12));
+                craftTime = 180f;
+                powerUse = 6f;
+            }});
+        }};
+
+        // ② 光刻集成厂（5×5）：3 秒一批，4 片晶圆 → 6 颗芯片（1.333 片/s、2 颗/s），整链决速步。
+        lithographyFab = new MultiRecipeFactory("lithographyFab"){{
+            size = 5;
+            health = 320;
+            itemCapacity = 60;
+            liquidCapacity = 80;
+            squareSprite = true;
+            buildCostMultiplier = 0.8f;
+            researchCost = with(
+                    TriItems.Cu, 100,
+                    TriItems.TiAlloy, 100,
+                    TriItems.FeSteel, 350
+            );
+            requirements(Category.crafting, with(
+                    TriItems.Cu, 95,
+                    TriItems.TiAlloy, 80,
+                    TriItems.FeSteel, 45
+            ));
+            drawer = new DrawMulti(
+                    new DrawDefault(),
+                    glow("FFFFFF66")
+            );
+            updateEffect = Fx.none;
+            recipes.add(new Recipe(){{
+                inputItem.add(new ItemStack(TriItems.wafer, 4));
+                inputItem.add(new ItemStack(TriItems.PE, 4));
+                inputItem.add(new ItemStack(TriItems.Cu, 6));
+                // 液体按每秒流量计：氯气 0.0667/s、硫酸 0.0333/s
+                inputLiquid.add(new LiquidStack(TriLiquids.Cl, 0.0667f));
+                inputLiquid.add(new LiquidStack(TriLiquids.H2SO4, 0.0333f));
+                outputItem.add(new ItemStack(TriItems.chip4004, 6));
+                craftTime = 180f;
+                powerUse = 18f;
+            }});
+        }};
+
+        // ② 的 3 级堆叠：一次研究解锁 1 → 3 层；研究费同样不含芯片。
+        lithographyFab.stackable = true;
+        lithographyFab.stackUpgrade(3, with(
+                TriItems.Cu, 250,
+                TriItems.TiAlloy, 130,
+                TriItems.FeSteel, 210,
+                TriItems.Al, 120
+        ));
+        StackedMultiRecipeFactory.registerVariants(lithographyFab);
 
         TriOilFactory.load();
     }

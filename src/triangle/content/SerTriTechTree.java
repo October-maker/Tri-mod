@@ -69,6 +69,9 @@ public class SerTriTechTree {
         Events.on(EventType.ContentInitEvent.class, e -> addNode(TriOilFactory.oilCatalyticReformingTower, TriOilFactory.oilAromaticHydrocarbonComplex));
         Events.on(EventType.ContentInitEvent.class, e -> addNode(TriOilFactory.oilAromaticHydrocarbonComplex, TriFactory.ExplosiveMixer));
 
+        Events.on(EventType.ContentInitEvent.class, e -> addNode(TriFactory.SiReductionFurnace, TriFactory.waferFabricationPlant));
+        Events.on(EventType.ContentInitEvent.class, e -> addNode(TriFactory.waferFabricationPlant, TriFactory.lithographyFab));
+
         // 多配方工厂的堆叠研究节点：必须在工厂自身节点已由上面的 addNode 挂载后再挂载。
         Events.on(EventType.ContentInitEvent.class, e -> {
             for(Runnable pending : pendingNodes){

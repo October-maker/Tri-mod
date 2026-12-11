@@ -7,6 +7,9 @@ import arc.struct.ObjectFloatMap;
 import arc.util.Timer;
 import arc.func.Cons;
 import arc.struct.Seq;
+import java.io.DataInput;
+import java.io.DataOutput;
+import java.io.IOException;
 import mindustry.Vars;
 import mindustry.content.Blocks;
 import mindustry.content.Items;
@@ -27,6 +30,8 @@ import mindustry.game.Gamemode;
 import mindustry.game.Rules;
 import mindustry.game.SpawnGroup;
 import mindustry.game.Team;
+import mindustry.io.SaveFileReader.CustomChunk;
+import mindustry.io.SaveVersion;
 import mindustry.gen.Building;
 import mindustry.gen.Bullet;
 import mindustry.gen.Groups;
@@ -109,8 +114,8 @@ public final class TriPresetMode{
     private static final float DEFAULT_DIFFICULTY_HEALTH = 0.5f, DEFAULT_DIFFICULTY_SPAWN = 0.5f,
             DEFAULT_DIFFICULTY_TIME = 2f;
 
-    private static float difficultyUnitHealth = DEFAULT_DIFFICULTY_HEALTH,
-            difficultySpawn = DEFAULT_DIFFICULTY_SPAWN;
+    private static float difficultyUnitHealth = 1f,
+            difficultySpawn = 1f;
     /** 生成组是否已按难度放大过（同一局只放大一次，避免重复乘）。 */
     private static boolean spawnScaled;
 
@@ -199,7 +204,14 @@ public final class TriPresetMode{
     /** “先锋军 · 上限 1/4”档的资源储备上限系数；口径是核心的单件上限（storageCapacity）。 */
     private static final float CORE_CAP_SCALE = 0.25f;
 
-    /** 本模式启动的对局标记：进入对局后调用 saves.resetSave()，让退出菜单只剩“不保存退出”。 */
+    /** 特殊模式存档块版本；v2 增加强化建筑/单位的血量比例记录，v1 存档仍可读取。 */
+    private static final int PRESET_SAVE_VERSION = 2;
+    /** 存档块是否已经注册（init 只调用一次，这里再做一层幂等保护）。 */
+    private static boolean saveChunkRegistered;
+    /** 读档后是否跳过紧跟的一次 RulesLoadEvent：存档里的 rules 已包含生成组倍率/增援，不能再算一遍。 */
+    private static boolean skipNextRulesLoad;
+
+    /** 本模式启动的对局标记；存档时据此写入 tri-preset 块，读档后恢复特殊模式逻辑。 */
     private static boolean presetSession, enteredPlaying;
     /** 接收台 Build 实现的覆写是否已经打过补丁（内容加载后只能成功一次，之后幂等跳过）。 */
     private static boolean padPatched;
@@ -547,8 +559,16 @@ public final class TriPresetMode{
 
     private TriPresetMode(){}
 
+    /** 注册特殊模式的自定义存档块；只在模组启动时调用，之后读/写存档都由原版 SaveIO 接管。 */
+    private static void registerSaveChunk(){
+        if(saveChunkRegistered) return;
+        SaveVersion.addCustomChunk("tri-preset", new PresetChunk());
+        saveChunkRegistered = true;
+    }
+
     /** 注册敌方/我方数值的事件钩子；由 triangle 主类在启动时调用一次。 */
     public static void init(){
+        registerSaveChunk();
         // 接收台的 accessible() 覆写要等内容加载完才做得成（见 patchLandingPad），开局时再补。
         patchLandingPad();
 
@@ -669,6 +689,10 @@ public final class TriPresetMode{
         // 此时 rules.spawns 就是本局最终使用的那份波次表，追加不会再被 retainContentFields 覆盖。
         Events.on(RulesLoadEvent.class, e -> {
             if(!presetSession) return;
+            if(skipNextRulesLoad){
+                skipNextRulesLoad = false;
+                return;
+            }
             applySpawnMultiplier(e.rules);
             applyReinforceGroups(e.rules);
             applyLaunchPads(e.rules);
@@ -716,36 +740,21 @@ public final class TriPresetMode{
             }
         });
 
-        // 进入对局：标记本模式的局已真正开始，并把当前存档槽置空 —— 之后暂停菜单里的退出按钮
-        // 会变成“退出”（而不是“保存并退出”），自动存档也不会写入；已有存档一概不动。
+        // 进入对局：标记本模式的局已真正开始。存档槽完全交给原版逻辑管理：
+        // 是否自动创建由设置 savecreate 决定，有槽时退出自动保存，没有槽时可手动保存。
         // 离开对局：清空强化（没有 per-team 的 Rules 血量乘子可用）。
         Events.on(StateChangeEvent.class, e -> {
             if(e.to == State.playing){
                 enteredPlaying = presetSession;
-                if(enteredPlaying) lockSaving();
                 return;
             }
-            if(e.to == State.paused && presetSession){
-                lockSaving(); // 暂停菜单的按钮文案按当前存档槽决定，打开前再锁一次
-                return;
-            }
+            if(e.to == State.paused) return;
             if(!presetSession || !enteredPlaying) return;
 
             presetSession = false;
             enteredPlaying = false;
             resetEnemyBuff();
         });
-    }
-
-    /**
-     * 让本局只能在暂停菜单里“不保存退出”：把当前存档槽置空（{@code Saves.resetSave()} 只是 current = null）。
-     * 原版暂停菜单的退出按钮据此显示为“退出”而非“保存并退出”，同时自动存档失去目标槽位。
-     */
-    private static void lockSaving(){
-        if(Vars.control == null || Vars.control.saves == null) return;
-        if(Vars.control.saves.getCurrent() == null) return;
-
-        Vars.control.saves.resetSave();
     }
 
     /**
@@ -1013,7 +1022,7 @@ public final class TriPresetMode{
         Rules rules = map.applyRules(Gamemode.survival).copy();
         applyModifiers(rules);
 
-        // 本模式的局：进入 playing 后会把当前存档槽置空，退出时只能不保存
+        // 本模式的局：由 tri-preset 存档块记录；进入 playing 后只标记本局已开始，不改动存档槽。
         presetSession = true;
         enteredPlaying = false;
 
@@ -1188,17 +1197,15 @@ public final class TriPresetMode{
     /**
      * 只重算敌方强化的静态配置，不改任何 rules 值：用一个临时 Rules 跑一遍各选中项的 apply，
      * 出怪倍率/迷雾那几项落在临时对象上随即丢弃，单位/建筑/炮台强化则落回静态字段。
-     * 世界加载完成时调用一次，确保钩子读到的是“当前选择”，而不是被状态切换清空后的默认值。
+     *
+     * <p>只在 {@code presetSession} 为真时重算：普通自定义局载入时不能继承上一次特殊模式留下的词条；
+     * 特殊模式读档时，map region 读完会先触发一次 {@code WorldLoadEndEvent}，此时自定义块还没读、
+     * {@code presetSession} 仍为 false，必须先清空而不是按旧词条给已加载建筑再缩放一次。
      */
     private static void applyEnemyConfig(){
         resetEnemyBuff();
+        if(!presetSession) return;
         applyModifiers(new Rules());
-        // 新词条的状态只属于“特殊模式”的局：普通自定义局载入时不要继承初始核心/支链核心的开关
-        if(!presetSession){
-            vanguardTier = -1;
-            coreSwapTier = -1;
-            TriMoreCore.deploymentDisabled = false;
-        }
     }
 
     /**
@@ -1302,25 +1309,45 @@ public final class TriPresetMode{
      * 用 {@link #buffedUnits} 记录已处理过的单位 id，避免“创建钩子 + 加载补扫 + 每秒兜底”把同一只单位算多次。
      */
     private static void applyUnitBuff(Unit unit){
+        applyUnitBuff(unit, false);
+    }
+
+    /**
+     * 强化 / 削弱一个单位，口径见 {@link #applyUnitBuff(Unit)}。
+     *
+     * @param keepHealth 读档恢复时为 true：{@code maxHealth / damageMultiplier / armor} 在
+     *   本构建里是 transient，不会随实体存档保存，必须按当前词条重新乘算；但 {@code health}
+     *   是存档里的绝对值，不能像新单位那样补满，否则会把残血单位治满。
+     */
+    private static void applyUnitBuff(Unit unit, boolean keepHealth){
         if(unit == null) return;
 
-        float health, damage, armor;
-        if(unit.team == Vars.state.rules.waveTeam){
-            // 难度词条的单位生命倍率与敌方单位生命词条相乘叠加（不是覆盖）
-            health = enemyUnitHealth * difficultyUnitHealth; damage = enemyUnitDamage; armor = enemyUnitArmor;
-        }else if(unit.team == Vars.state.rules.defaultTeam){
-            health = playerUnitHealth; damage = playerUnitDamage; armor = 0f;
-        }else{
+        if(unit.team != Vars.state.rules.waveTeam && unit.team != Vars.state.rules.defaultTeam){
             return;   // 中立等其它队伍的单位不在词条范围内
         }
+
+        float health = unitHealthMultiplier(unit);
+        float damage = unit.team == Vars.state.rules.waveTeam ? enemyUnitDamage : playerUnitDamage;
+        float armor = unit.team == Vars.state.rules.waveTeam ? enemyUnitArmor : 0f;
         if(health == 1f && damage == 1f && armor == 0f) return;
         if(!buffedUnits.add(unit.id)) return;
 
         float max = unit.maxHealth() * health;
         unit.maxHealth(max);
-        unit.health(max);
+        unit.health(keepHealth ? Math.min(unit.health(), max) : max);
         if(damage != 1f) unit.damageMultiplier(unit.damageMultiplier() * damage);
         if(armor != 0f) unit.armor(unit.armor() + armor);
+    }
+
+    /**
+     * 单位当前吃到的最大生命倍率；与 {@link #applyUnitBuff(Unit, boolean)} 使用同一口径，
+     * 供存档写血量比例时判断哪些单位需要记录。
+     */
+    private static float unitHealthMultiplier(Unit unit){
+        if(unit == null || Vars.state == null || Vars.state.rules == null) return 1f;
+        if(unit.team == Vars.state.rules.waveTeam) return enemyUnitHealth * difficultyUnitHealth;
+        if(unit.team == Vars.state.rules.defaultTeam) return playerUnitHealth;
+        return 1f;
     }
 
     /** 状态类 / 载荷类词条是否有任何一项被选中（决定逐帧状态检查与每秒载荷扫描要不要扫）。 */
@@ -1388,13 +1415,21 @@ public final class TriPresetMode{
 
     /** 按该建筑所属阵营的倍率改写耐久上限并补满；倍率为 1 时不动。 */
     private static void scaleBuilding(Building build){
+        scaleBuilding(build, false);
+    }
+
+    /**
+     * @param keepHealth 读档恢复时为 true：{@code maxHealth} 是 transient，不会随建筑存档保存，
+     *   必须按当前词条重新乘算；{@code health} 是存档里的绝对值，不能补满，否则残血建筑会满血复活。
+     */
+    private static void scaleBuilding(Building build, boolean keepHealth){
         if(build == null) return;
         float mult = blockMultiplier(build.team);
         if(mult == 1f) return;
 
         float max = build.maxHealth() * mult;
         build.maxHealth(max);
-        build.health(max);
+        build.health(keepHealth ? Math.min(build.health(), max) : max);
     }
 
     /**
@@ -1569,6 +1604,255 @@ public final class TriPresetMode{
                 || playerTurretDamage != 1f || playerUnitDamage != 1f;
     }
 
+    /**
+     * 从 tri-preset 块恢复本局：先让特殊模式标记生效，再按存档里的词条重算静态配置。
+     *
+     * <p>这里刻意不碰存档里的 {@code state.rules}：波次间隔、spawns、bannedBlocks、迷雾等已经随
+     * meta/rules 持久化，重新跑一遍 {@code applyModifiers(state.rules)} 会重复乘算/重复追加。
+     */
+    private static void restoreSession(Seq<HealthRecord> savedBuildingHealth, Seq<HealthRecord> savedUnitHealth){
+        presetSession = true;
+        enteredPlaying = false;
+
+        applyEnemyConfig();
+
+        // 这两步在 applyEnemyConfig 的 resetEnemyBuff 之后设置，避免被复位：
+        // 初始核心/资源已经写进存档，不能再跑一次 applyStartingSetup；
+        // spawns 也已经按难度放大过，不能再让 RulesLoadEvent 乘一次。
+        startingSetupDone = true;
+        spawnScaled = true;
+        // 读档后的 RulesLoadEvent 会再次追加增援组；存档里的 spawns 已经含它，跳过一次。
+        skipNextRulesLoad = true;
+
+        // 先把 maxHealth 按词条恢复，再应用存档里的血量比例；顺序反了会把比例乘到基础上限上。
+        restoreLoadedBuildings();
+        restoreLoadedUnits();
+        applySavedBuildingHealth(savedBuildingHealth);
+        applySavedUnitHealth(savedUnitHealth);
+    }
+
+    /**
+     * 读档后修复已存在的建筑：{@code maxHealth} 是 transient，不会随存档保存；必须按当前词条重新乘算，
+     * 同时保留存档里的 {@code health} 绝对值（残血建筑不会因为读档回满）。
+     */
+    private static void restoreLoadedBuildings(){
+        if(Vars.state == null || Vars.state.rules == null) return;
+        if(enemyBlockHealth == 1f && playerBlockHealth == 1f) return;
+
+        java.util.IdentityHashMap<Building, Boolean> seen = new java.util.IdentityHashMap<>();
+
+        for(Building b : Groups.build){
+            if(b == null) continue;
+            seen.put(b, Boolean.TRUE);
+            scaleBuilding(b, true);
+        }
+
+        for(Tile t : Vars.world.tiles){
+            Building b = t.build;
+            if(b == null) continue;
+            if(seen.put(b, Boolean.TRUE) != null) continue;
+            scaleBuilding(b, true);
+        }
+    }
+
+    /**
+     * 读档后修复已存在的单位：{@code maxHealth / damageMultiplier / armor} 是 transient，不会随存档保存，
+     * 必须按当前词条重新乘算；{@code health} 用存档里的绝对值，不能补满。已经带载荷的单位登记进
+     * {@code payloadUnits}，避免每秒兜底扫描再塞一次爆炸混合物。
+     */
+    private static void restoreLoadedUnits(){
+        if(Vars.state == null || Vars.state.rules == null) return;
+
+        for(Unit u : Groups.unit){
+            if(u == null) continue;
+            applyUnitBuff(u, true);
+            // 已经带载荷的单位不能再塞一次；没带的留给下一次每秒扫描补一次（applyPayloadBuff 自己会登记）
+            if(enemyBlastPayload && u.team == Vars.state.rules.waveTeam
+                    && u.stack != null && u.stack.item == Items.blastCompound && u.stack.amount > 0){
+                payloadUnits.add(u.id);
+            }
+        }
+    }
+
+    /** 一条读档血量记录：建筑用中心格 packed pos，单位用 unit id；ratio 为 health / maxHealth。 */
+    private static final class HealthRecord{
+        final int id;
+        final float ratio;
+
+        HealthRecord(int id, float ratio){
+            this.id = id;
+            this.ratio = ratio;
+        }
+    }
+
+    /** 安全的血量比例；上限无效时返回 -1，调用方跳过该实体。 */
+    private static float healthRatio(Building build){
+        if(build == null || build.maxHealth() <= 0f) return -1f;
+        return Mathf.clamp(build.health() / build.maxHealth(), 0f, 1f);
+    }
+
+    private static float healthRatio(Unit unit){
+        if(unit == null || unit.maxHealth() <= 0f) return -1f;
+        return Mathf.clamp(unit.health() / unit.maxHealth(), 0f, 1f);
+    }
+
+    /** 收集所有被当前词条改过最大生命的建筑；Groups.build 与瓦片两路都扫，按实体去重。 */
+    private static Seq<HealthRecord> collectBuffedBuildingHealth(){
+        Seq<HealthRecord> out = new Seq<>();
+        if(Vars.world == null) return out;
+
+        java.util.IdentityHashMap<Building, Boolean> seen = new java.util.IdentityHashMap<>();
+
+        for(Building b : Groups.build){
+            if(b == null) continue;
+            seen.put(b, Boolean.TRUE);
+            addBuildingHealth(b, out);
+        }
+
+        for(Tile t : Vars.world.tiles){
+            Building b = t.build;
+            if(b == null) continue;
+            if(seen.put(b, Boolean.TRUE) != null) continue;
+            addBuildingHealth(b, out);
+        }
+        return out;
+    }
+
+    private static void addBuildingHealth(Building build, Seq<HealthRecord> out){
+        if(build == null || build.tile == null) return;
+        if(blockMultiplier(build.team) == 1f) return;
+
+        float ratio = healthRatio(build);
+        if(ratio >= 0f) out.add(new HealthRecord(build.tile.pos(), ratio));
+    }
+
+    /** 收集所有最大生命被词条改过的单位。 */
+    private static Seq<HealthRecord> collectBuffedUnitHealth(){
+        Seq<HealthRecord> out = new Seq<>();
+        if(Vars.state == null || Vars.state.rules == null) return out;
+
+        for(Unit u : Groups.unit){
+            if(u == null || unitHealthMultiplier(u) == 1f) continue;
+            float ratio = healthRatio(u);
+            if(ratio >= 0f) out.add(new HealthRecord(u.id, ratio));
+        }
+        return out;
+    }
+
+    private static Seq<HealthRecord> readHealthRecords(DataInput stream) throws IOException{
+        int count = stream.readInt();
+        if(count < 0 || count > 20_000_000){
+            throw new IOException("Invalid tri-preset health record count: " + count);
+        }
+
+        Seq<HealthRecord> out = new Seq<>();
+        for(int i = 0; i < count; i++){
+            int id = stream.readInt();
+            float ratio = stream.readFloat();
+            if(Float.isNaN(ratio) || Float.isInfinite(ratio)) continue;
+            out.add(new HealthRecord(id, ratio));
+        }
+        return out;
+    }
+
+    /** 在 maxHealth 已恢复后按比例写回建筑血量；找不到实体（例如地图变化）直接跳过。 */
+    private static void applySavedBuildingHealth(Seq<HealthRecord> records){
+        if(records == null || records.isEmpty() || Vars.world == null) return;
+
+        for(HealthRecord r : records){
+            Building b = Vars.world.build(r.id);
+            if(b == null || b.maxHealth() <= 0f) continue;
+            b.health(Mathf.clamp(r.ratio, 0f, 1f) * b.maxHealth());
+        }
+    }
+
+    /** 在 maxHealth 已恢复后按 id 找回单位并写回血量比例。 */
+    private static void applySavedUnitHealth(Seq<HealthRecord> records){
+        if(records == null || records.isEmpty()) return;
+
+        java.util.HashMap<Integer, Unit> byId = new java.util.HashMap<>();
+        for(Unit u : Groups.unit){
+            if(u != null) byId.put(u.id, u);
+        }
+
+        for(HealthRecord r : records){
+            Unit u = byId.get(r.id);
+            if(u == null || u.maxHealth() <= 0f) continue;
+            u.health(Mathf.clamp(r.ratio, 0f, 1f) * u.maxHealth());
+        }
+    }
+
+    /**
+     * 原版 {@code SaveVersion} 的自定义存档块：记录特殊模式标记、词条选择，
+     * v2 还记录强化建筑/单位的当前血量比例。
+     *
+     * <p>用 {@link Category#key} 而不是类别下标保存，增删词条组时旧存档不会整体错位；
+     * 读档时找不到的 key 直接忽略，越界的选项按下标非法处理为未选。
+     */
+    private static final class PresetChunk implements CustomChunk{
+        @Override
+        public void write(DataOutput stream) throws IOException{
+            stream.writeInt(PRESET_SAVE_VERSION);
+            stream.writeInt(categories.size);
+            for(Category c : categories){
+                stream.writeUTF(c.key);
+                stream.writeInt(c.selected);
+            }
+
+            Seq<HealthRecord> buildingHealth = collectBuffedBuildingHealth();
+            stream.writeInt(buildingHealth.size);
+            for(HealthRecord r : buildingHealth){
+                stream.writeInt(r.id);
+                stream.writeFloat(r.ratio);
+            }
+
+            Seq<HealthRecord> unitHealth = collectBuffedUnitHealth();
+            stream.writeInt(unitHealth.size);
+            for(HealthRecord r : unitHealth){
+                stream.writeInt(r.id);
+                stream.writeFloat(r.ratio);
+            }
+        }
+
+        @Override
+        public void read(DataInput stream) throws IOException{
+            int version = stream.readInt();
+            if(version < 1 || version > PRESET_SAVE_VERSION){
+                throw new IOException("Unsupported tri-preset chunk version: " + version);
+            }
+
+            int count = stream.readInt();
+            if(count < 0 || count > 4096){
+                throw new IOException("Invalid tri-preset category count: " + count);
+            }
+
+            for(Category c : categories) c.selected = -1;
+            for(int i = 0; i < count; i++){
+                String key = stream.readUTF();
+                int selected = stream.readInt();
+                Category c = byKey(key);
+                if(c == null) continue;
+                c.selected = selected >= 0 && selected < c.options.size ? selected : -1;
+            }
+
+            // v1 只存词条选择，没有血量记录；v2 才有下面两个区段。
+            Seq<HealthRecord> buildingHealth = new Seq<>();
+            Seq<HealthRecord> unitHealth = new Seq<>();
+            if(version >= 2){
+                buildingHealth = readHealthRecords(stream);
+                unitHealth = readHealthRecords(stream);
+            }
+
+            pruneLocks();
+            restoreSession(buildingHealth, unitHealth);
+        }
+
+        @Override
+        public boolean shouldWrite(){
+            return presetSession;
+        }
+    }
+
     /** 清空强化 / 削弱配置（1f / 0f 表示不生效），并丢弃各类去重标记。 */
     private static void resetEnemyBuff(){
         enemyUnitHealth = 1f;
@@ -1580,8 +1864,8 @@ public final class TriPresetMode{
         playerUnitDamage = 1f;
         playerBlockHealth = 1f;
         playerTurretDamage = 1f;
-        difficultyUnitHealth = DEFAULT_DIFFICULTY_HEALTH;
-        difficultySpawn = DEFAULT_DIFFICULTY_SPAWN;
+        difficultyUnitHealth = 1f;
+        difficultySpawn = 1f;
         spawnScaled = false;
         reinforceEnabled = false;
         launchPadsDisabled = false;
@@ -1593,6 +1877,7 @@ public final class TriPresetMode{
         vanguardTier = -1;
         coreSwapTier = -1;
         startingSetupDone = false;
+        skipNextRulesLoad = false;
         // 支链核心的部署开关是方块上的静态标记，离开本模式必须放开，否则会影响其它对局
         TriMoreCore.deploymentDisabled = false;
         syncFactorySwitches(); // 回到“全部放开 / 可堆叠”，不影响本模式之外的对局
