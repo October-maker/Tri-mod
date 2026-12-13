@@ -17,13 +17,17 @@ import triangle.black.TriMiniGame.TriPresetMode;
 import triangle.black.TMail.TriGameMailButton;
 import triangle.black.TMail.TriBlurBackground;
 import triangle.black.TMail.TriInbox;
+import triangle.black.TMail.MailAssets;
 import triangle.black.TMail.TriModInfo;
 import triangle.black.TMail.TriMainMenuButton;
 import triangle.black.TMail.TriPlanetMailButton;
 import triangle.black.TMail.TriSettingsDataButton;
+import triangle.black.TriDebugMode;
 import triangle.black.TriSetting;
+import triangle.black.TriTerm.TriTerm;
 import triangle.black.TriWelcome;
 import triangle.content.*;
+import triangle.content.projection.ProjectionContent;
 import tmi.RecipeEntryPoint;
 import triangle.tmi.TriRecipeEntry;
 
@@ -63,9 +67,11 @@ public class triangle extends Mod{
         TriTurret.load();
         TriWeather.load();
         TriUnits.load();
+        // 投影模组内容（纯 Java，注册在 Tri 自有内容之后）
+        ProjectionContent.load();
         ExSerBlocks.load();
         SerTriTechTree.load();
-        TriInbox.registerDefaults();
+        TriInbox.initMails();
         TriModInfo.init();
         Vars.renderer.minZoom =0.3f;
         Vars.renderer.maxZoom = 20.0f;
@@ -78,9 +84,13 @@ public class triangle extends Mod{
      * 运行期，并做好空值保护。
      */
     public triangle(){
+        // 调试模式：只在启动时读一次快照（改设置需重启）
+        TriDebugMode.init();
         // 启动欢迎弹窗（入场动画 + 欢迎内容）与设置页分别由 TriWelcome / TriSetting 负责
         TriWelcome.init();
         TriSetting.init();
+        // 调试终端：自动登录；开关使用原生控制页 KeyBind（默认 F7），Ctrl+Alt+左键抓取 @ 引用
+        TriTerm.init();
         // 战役星球界面“收件箱”按钮
         TriPlanetMailButton.init();
         // 主菜单 TMail 入口（固定模组资讯）
@@ -95,6 +105,7 @@ public class triangle extends Mod{
         Events.on(DisposeEvent.class, e -> {
             TriDrawIcon.dispose();
             TriBlurBackground.dispose();
+            MailAssets.dispose();
         });
         TriGameMailButton.init();
         // 惰性自愈安装：每帧检查并把内容详情对话框替换为 TriContentInfoDialog，不再依赖 ClientLoadEvent 时机

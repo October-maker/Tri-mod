@@ -98,6 +98,11 @@ jar{
     from("assets/"){
         include "**"
     }
+
+    // TMail 信件 md 与 MailMain 同放在 src/triangle/content/mails，打包为 jar 根目录 mails/
+    from("src/triangle/content/mails"){
+        into "mails"
+    }
 }
 
 task deploy(type: Jar){

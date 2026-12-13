@@ -3,29 +3,25 @@ package triangle.black.TMail;
 import arc.Core;
 import arc.Events;
 import arc.func.Boolp;
-import arc.struct.ObjectMap;
 import arc.struct.ObjectSet;
 import arc.struct.Seq;
 import arc.util.Log;
 import arc.util.Time;
 import mindustry.Vars;
-import mindustry.content.Blocks;
 import mindustry.content.Planets;
-import mindustry.content.SectorPresets;
 import mindustry.ctype.UnlockableContent;
 import mindustry.game.EventType;
 import mindustry.gen.Sounds;
-import mindustry.ui.Menus;
 import mindustry.type.Sector;
 import mindustry.type.SectorPreset;
-import triangle.content.TriFactory;
+import mindustry.ui.Menus;
+import triangle.content.MailMain;
 
 /**
- * 三角通讯收件箱逻辑：邮件注册、战役进度解锁、已读状态持久化。
+ * 三角通讯收件箱逻辑：信件清单、战役进度解锁、已读/附件/回信状态持久化。
  *
- * <p>叙事邮件推荐通过 {@link #registerIncoming}、{@link #registerReply}、
- * {@link #registerAttachment} 三个方法按内部名 {@code key} 分块注册，
- * 最后调用 {@link #flushRegisteredMails()} 提交；三个方法的调用顺序不限。
+ * <p>信件由 {@link MailMain} 注册（id / 解锁 / 排序 / 方法体），文案由 {@link MailLoader}
+ * 从 {@code src/triangle/content/mails/*.md} 读取；本类只维护运行时状态，不再接受裸字符串正文。
  */
 public class TriInbox{
 
@@ -39,11 +35,10 @@ public class TriInbox{
     public static final String READBTN_PREFIX = "tri-mail-readbtn-";
     /** “收到新邮件”提示已显示状态在 Core.settings 中的键前缀（每封邮件只提示一次）。 */
     public static final String NOTIFIED_PREFIX = "tri-mail-notified-";
+    /** 代码强制解锁状态在 Core.settings 中的键前缀（与战役进度条件并存）。 */
+    public static final String FORCED_PREFIX = "tri-mail-unlocked-";
 
     private static final Seq<TriMail> mails = new Seq<>();
-    /** 三方法注册期间的草稿，按内部名关联来信、回信、附件。 */
-    private static final ObjectMap<String, TriMailDraft> mailDrafts = new ObjectMap<>();
-    private static final Seq<String> mailDraftOrder = new Seq<>();
     /** 会话内已提示过的邮件键（避免每帧读 settings；跨会话由 NOTIFIED_PREFIX 持久化）。 */
     private static final ObjectSet<String> notifiedSession = new ObjectSet<>();
     private static boolean newMailHooked = false;
@@ -52,78 +47,27 @@ public class TriInbox{
 
     private TriInbox(){}
 
-    /** 注册一封邮件。 */
+    /** 加载全部信件：注册总表 + md 解析。在 Mod.loadContent() 中调用一次。 */
+    public static void initMails(){
+        mails.clear();
+        MailMain.registerAll();
+        MailLoader.loadAll();
+    }
+
+    /** 注册一封邮件（由 {@link MailLoader} 调用）。 */
     public static void add(TriMail mail){
         mails.add(mail);
     }
 
-    /**
-     * 注册来信内容。三方法注册均以内部名 {@code key} 关联，调用顺序不限。
-     *
-     * @param story true=战役剧情邮件；false=模组资讯邮件
-     */
-    public static void registerIncoming(String key, String sender, String subject, String body, Boolp unlocked, boolean story){
-        TriMailDraft draft = draft(key);
-        draft.sender = sender;
-        draft.subject = subject;
-        draft.body = body;
-        draft.unlocked = unlocked;
-        draft.story = story;
-        draft.incoming = true;
+    /** 清空信件清单（重新加载前使用）。 */
+    static void clearMails(){
+        mails.clear();
     }
 
-    /** 注册来信内容，默认作为战役剧情邮件。 */
-    public static void registerIncoming(String key, String sender, String subject, String body, Boolp unlocked){
-        registerIncoming(key, sender, subject, body, unlocked, true);
-    }
-
-    /**
-     * 注册回信内容。回信正文为 null 时使用 bundle 键
-     * {@code tri.mail.reply.<key>}。
-     */
-    public static void registerReply(String key, String replyText, Runnable onReply){
-        registerReply(key, replyText, onReply, -1f);
-    }
-
-    /** 注册回信内容及打字机速度。 */
-    public static void registerReply(String key, String replyText, Runnable onReply, float replySpeed){
-        TriMailDraft draft = draft(key);
-        draft.replyText = replyText;
-        draft.onReply = onReply;
-        draft.replySpeed = replySpeed;
-    }
-
-    /** 注册附件内容及收取附件时执行的动作。 */
-    public static void registerAttachment(String key, String attachment, Runnable onCollect){
-        TriMailDraft draft = draft(key);
-        draft.attachment = attachment;
-        draft.onCollect = onCollect;
-    }
-
-    /** 将所有三方法注册的草稿提交为正式邮件。 */
-    public static void flushRegisteredMails(){
-        for(int i = 0; i < mailDraftOrder.size; i++){
-            String key = mailDraftOrder.get(i);
-            TriMailDraft draft = mailDrafts.get(key);
-            if(draft == null) continue;
-            if(!draft.incoming){
-                Log.warn("[TMail] Mail '@' has reply/attachment but no incoming content; skipped.", key);
-                continue;
-            }
-            mails.add(draft.toMail());
-        }
-        mailDraftOrder.clear();
-        mailDrafts.clear();
-    }
-
-    private static TriMailDraft draft(String key){
-        TriMailDraft draft = mailDrafts.get(key);
-        if(draft == null){
-            draft = new TriMailDraft(key);
-            mailDrafts.put(key, draft);
-            mailDraftOrder.add(key);
-        }
-        return draft;
+    /** 用已排序的清单替换当前信件（保持加载器的排序结果）。 */
+    static void sortMails(Seq<TriMail> sorted){
+        mails.clear();
+        mails.addAll(sorted);
     }
 
     /** 用远端资讯邮件替换现有资讯信件；战役剧情邮件及其他来源邮件保持不变。 */
@@ -139,7 +83,6 @@ public class TriInbox{
 
     /** 全部邮件（含未解锁）。 */
     public static Seq<TriMail> all(){
-        flushRegisteredMails();
         return mails;
     }
 
@@ -150,10 +93,24 @@ public class TriInbox{
 
     /** 当前战役进度已解锁的指定类型邮件（story=true 剧情 / story=false 资讯）。 */
     public static Seq<TriMail> unlocked(boolean story){
-        flushRegisteredMails();
         Seq<TriMail> out = new Seq<>();
-        for(TriMail m : mails) if(m.story == story && m.unlocked.get()) out.add(m);
+        for(TriMail m : mails) if(m.story == story && isUnlocked(m)) out.add(m);
         return out;
+    }
+
+    /** 是否已解锁：代码强制解锁 或 战役进度条件满足。 */
+    public static boolean isUnlocked(TriMail mail){
+        return isForcedUnlocked(mail.key) || (mail.unlocked != null && mail.unlocked.get());
+    }
+
+    /** 代码强制解锁一封信件（与战役进度条件并存，重置战役信件时一并清除）。 */
+    public static void forceUnlockMail(String mailKey){
+        Core.settings.put(FORCED_PREFIX + mailKey, true);
+    }
+
+    /** 该信件是否被代码强制解锁。 */
+    public static boolean isForcedUnlocked(String mailKey){
+        return Core.settings.getBool(FORCED_PREFIX + mailKey, false);
     }
 
     public static boolean isRead(TriMail mail){
@@ -166,9 +123,13 @@ public class TriInbox{
     }
 
     public static void markRead(TriMail mail){
-        Core.settings.put(READ_PREFIX + mail.key, true);
-        // 记录最近阅读时间戳，供“历史”分类按最后阅读顺序排列
-        Core.settings.put(READ_PREFIX + mail.key + "-time", System.currentTimeMillis());
+        markRead(mail.key);
+    }
+
+    /** 按稳定 key 标记已读，并记录阅读时间（供“历史”分类排序）。 */
+    public static void markRead(String mailKey){
+        Core.settings.put(READ_PREFIX + mailKey, true);
+        Core.settings.put(READ_PREFIX + mailKey + "-time", System.currentTimeMillis());
     }
 
     /** 最近一次阅读的时间戳（毫秒）；从未读过返回 0。 */
@@ -180,7 +141,7 @@ public class TriInbox{
 
     /** 该邮件是否有附件。 */
     public static boolean hasAttachment(TriMail mail){
-        return mail.hasAttachment;
+        return mail.doc != null && mail.doc.hasAttachment();
     }
 
     /** 附件是否已被收取。 */
@@ -193,11 +154,16 @@ public class TriInbox{
         return Core.settings.getBool(ATTACH_PREFIX + mailKey, false);
     }
 
-    /** 收取附件：标记为已收取并执行附件动作（如强制解锁科技）。 */
+    /** 收取附件：执行 md 附件块里的脚本（留空时默认调 collect），成功后标记为已收取。 */
     public static void collectAttachment(TriMail mail){
         if(attachmentCollected(mail)) return; // 已收取则不重复执行
+
+        String script = mail.doc == null ? null : mail.doc.attachScript;
+        if(MailScript.run(mail.key, script, "collect") == 0){
+            Log.err("[TMail] Attachment of '@' has no collect action.", mail.key);
+            return;
+        }
         Core.settings.put(ATTACH_PREFIX + mail.key, true);
-        if(mail.onCollect != null) mail.onCollect.run();
     }
 
     /** 附件动作：强制解锁指定内容（科技）。剧情模式信件可用。 */
@@ -244,14 +210,11 @@ public class TriInbox{
     /**
      * 注册“收到新邮件”的地图内提示（在 triangle 主类构造中调用一次）。
      *
-     * 解锁条件为被动 Boolp（仅在评估时才知道是否满足），故采用轮询：
+     * <p>解锁条件为被动 Boolp（仅在评估时才知道是否满足），故采用轮询：
      * 每帧仅在玩家处于地图内（Vars.state.isGame()）时检查战役剧情邮件，
      * 某封邮件首次满足解锁条件（且该封从未提示过）时弹出黑色信息条
-     * （Menus.infoToast，与原版世界处理器“显示信息”的弹黑框模式一致，
-     * 也是 InfoToastCallPacket 客户端渲染所用的本地 API），显示 3 秒，
-     * 并播放原版通知音效（Sounds.uiNotify）作为接收提示。
-     * 无条件邮件（always()）不触发提示；已提示状态持久化，避免每封信重复打扰；
-     * 会话内用内存集合做快速跳过。
+     * （Menus.infoToast），显示 3 秒，并播放原版通知音效（Sounds.uiNotify）。
+     * 无条件邮件（always()）不触发提示；已提示状态持久化，避免每封信重复打扰。
      */
     public static void hookNewMailToast(){
         if(newMailHooked) return;
@@ -268,7 +231,7 @@ public class TriInbox{
                 if(!m.story || notifiedSession.contains(m.key)) continue;
                 // 无条件邮件（always()）收到时不触发提示
                 if(m.unlocked == TriInbox.always()) continue;
-                if(!m.unlocked.get()) continue;
+                if(!isUnlocked(m)) continue;
                 notifiedSession.add(m.key);
                 // 跨会话只提示一次：之前会话已提示过则不再重复
                 if(isNotified(m)) continue;
@@ -286,9 +249,8 @@ public class TriInbox{
 
     /** 未读（已解锁且未读）数量：按类型统计（story=true 剧情 / story=false 资讯）。 */
     public static int unreadCount(boolean story){
-        flushRegisteredMails();
         int n = 0;
-        for(TriMail m : mails) if(m.story == story && m.unlocked.get() && !isRead(m)) n++;
+        for(TriMail m : mails) if(m.story == story && isUnlocked(m) && !isRead(m)) n++;
         return n;
     }
 
@@ -329,93 +291,5 @@ public class TriInbox{
             if(s.preset == preset) return s;
         }
         return null;
-    }
-
-    /**
-     * 注册默认叙事邮件（随科技/占领进度解锁）。
-     * 在 Mod.loadContent() 中调用（此时原版内容已创建，可直接引用 Items 等）。
-     *
-     * 邮件文本统一走 bundle（键 tri.mail.&lt;key&gt;.&lt;field&gt;，中英双份），支持本地化；
-     * 此处处于 Mod.loadContent()，模组 bundle 已在 Mods.load() 的 buildFiles() 中并入
-     * Core.bundle，可直接读取；缺失时回退键名便于排查。
-     */
-    public static void registerDefaults(){
-        registerIncoming("intro",
-                b("tri.mail.intro.sender"),
-                b("tri.mail.intro.subject"),
-                b("tri.mail.intro.body"),
-                always());
-
-        // 带附件的剧情邮件：收取附件可强制解锁一项科技。
-        registerIncoming("electrolyticCell",
-                b("tri.mail.electrolyticCell.sender"),
-                b("tri.mail.electrolyticCell.subject"),
-                b("tri.mail.electrolyticCell.body"),
-                sectorCaptured(SectorPresets.biomassFacility), // sectorCaptured(SectorPresets.biomassFacility)
-                true);
-        registerReply("electrolyticCell", "好的",
-                null, -1f);
-        registerAttachment("electrolyticCell",
-                b("tri.mail.electrolyticCell.attachment"), forceUnlock(TriFactory.electrolyticCell));
-
-//        add(new TriMail("silicon", "科技部", "硅基纪元",
-//            "微晶硅制备工艺已上线。\n更复杂的自动化和逻辑网络将由此展开。", tech(Items.silicon)));
-
-         //示例剧情邮件：解锁“硅”科技时收到（文本硬编码，不参与 bundle 本地化）
-//        add(new TriMail("silicon",
-//                "科技部",
-//                "传输",
-//                "测试邮件。\n当灰带被解锁时被发送至玩家邮件箱。\n——示例剧情邮件",
-//                tech(Blocks.conveyor)));
-
-        // ---- 模组资讯邮件（主菜单 TMail 显示，无条件解锁）----
-//        add(new TriMail("info_about",
-//                b("tri.mail.info_about.sender"),
-//                b("tri.mail.info_about.subject"),
-//                b("tri.mail.info_about.body"),
-//                always(), false));
-
-        // 中文示例信件（回信功能演示）：全部文本硬编码，不参与 bundle 本地化。
-        // 回信内容同样硬编码（replyText 非空即不读 bundle）；
-        // 发送后触发 onReply（演示事件：解锁重建投影仪），发送后内容保留显示、点击框再收起。
-        // 打字机速度未设置（-1f）→ 使用默认 24 字/秒；如需演示单独调速，可改最后一个参数。
-//        add(new TriMail("demoReply", "示例发件人", "回信功能演示",
-//                "这是一封用于演示回信功能的中文示例信件。\n点击“回信”按钮，等待回信正文播放完毕后点击“发送”，回信内容将保留显示；再次点击回信框即可收起。",
-//                always(), true, null, null,
-//                () -> Blocks.mendProjector.unlock(),
-//                "收到！这是一封由PL发出的中文回信示例。\n回信内容可以直接硬编码在信件中，无需通过bundle进行本地化，适合用于事件触发的演示。\n——PL",
-//                -1f));
-
-        flushRegisteredMails();
-    }
-
-    /** 三方法注册期间的可变草稿。 */
-    private static final class TriMailDraft{
-        final String key;
-        String sender;
-        String subject;
-        String body;
-        Boolp unlocked;
-        boolean story = true;
-        String attachment;
-        Runnable onCollect;
-        Runnable onReply;
-        String replyText;
-        float replySpeed = -1f;
-        boolean incoming;
-
-        TriMailDraft(String key){
-            this.key = key;
-        }
-
-        TriMail toMail(){
-            return new TriMail(key, sender, subject, body, unlocked, story,
-                    attachment, onCollect, onReply, replyText, replySpeed);
-        }
-    }
-
-    /** bundle 键取值，缺失时回退到键名本身（便于排查未定义的键）。 */
-    private static String b(String key){
-        return Core.bundle.get(key, key);
     }
 }

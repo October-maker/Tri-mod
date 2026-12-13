@@ -203,10 +203,6 @@ public class TriMailDialog{
 
     /** 先打开 Tmail 页面，再播放 TmailLogo 入场动画；动画结束后邮件卡片组滑 <p>流程：立即创建并显示收件箱窗口（毛玻璃背 + 空内容） TmailLogo-1 / -2 分别从页面上方、下方滑入并在中央拼 完整 TmailLogo 覆盖替换两片并停靠到页面左侧 （作为品牌标识） 移除遮罩 构建邮件卡片并从右侧滑入 若收件箱已经打开，则直接刷新，不重复播放动画。 */
     public static void showWithIntro(boolean story){
-        if(TriSetting.tmailCompatMode()){
-            TriMailDialogLegacy.show(story);
-            return;
-        }
         if(Core.scene == null){
             show(story);
             return;
@@ -514,10 +510,6 @@ public class TriMailDialog{
 
     /** 打开收件箱并立即构建内容（不播放 Logo 动画；供程序化刷新使用）。story=true 剧情 / false 资讯。 */
     public static void show(boolean story){
-        if(TriSetting.tmailCompatMode()){
-            TriMailDialogLegacy.show(story);
-            return;
-        }
         TriSetting.pauseGameForTmail();
         openInbox(story);
         openInitialContent(inbox);
@@ -683,8 +675,9 @@ public class TriMailDialog{
         return 0;
     }
 
-    /** 仅刷新已 未读状态：更新分类栏未读角标；局部更新已存在卡片的发件人高亮；若当前是“未读”分类，将已读信件从列表移除 不重建整个收件箱（不 clearChildren cont），因此不会打断 content 的滑回动。 */
-    private static void refreshReadState(){
+    /** 仅刷新已 未读状态：更新分类栏未读角标；局部更新已存在卡片的发件人高亮；若当前是“未读”分类，将已读信件从列表移除。
+     *  不重建整个收件箱（不 clearChildren cont），因此不会打断 content 的滑回动。 */
+    static void refreshReadState(){
         if(inbox == null || !inbox.isShown()) return;
         Seq<TriMail> all = TriInbox.unlocked(storyScope);
         // 更新四个分类按钮的未读角
@@ -762,8 +755,8 @@ public class TriMailDialog{
         Image divider = divider();
         card.add(divider).growX().height(DIVIDER_THICKNESS).padLeft(14).padRight(14).row();
 
-        // 下一行：内容（过长省略，换行折叠为单行），顶部左对齐
-        Label content = new Label(mail.body.replace('\n', ' '));
+        // 下一行：内容摘要（md 标记已剥离，过长省略），顶部左对齐
+        Label content = new Label(mail.summary());
         content.setEllipsis(true);
         content.setAlignment(Align.topLeft);
         card.add(content).top().left().width(innerW).height(28).padLeft(14).padRight(14).padBottom(7);
@@ -791,7 +784,7 @@ public class TriMailDialog{
         Image divider = divider();
         card.add(divider).growX().height(DIVIDER_THICKNESS).padLeft(14).padRight(14).row();
 
-        Label content = new Label(mail.body.replace('\n', ' '));
+        Label content = new Label(mail.summary());
         content.setEllipsis(true);
         content.setAlignment(Align.topLeft);
         card.add(content).top().left().width(innerW).height(28).padLeft(14).padRight(14).padBottom(7);
@@ -903,6 +896,8 @@ public class TriMailDialog{
             Actions.run(() -> {
                 if(activeDetail == detailRoot){
                     detailRoot.setBounds(targetX, targetY, dw, dh);
+                    // when=open：详情 morph 到位后执行一次（测量用的临时表不会走到这里）
+                    if(mail.doc != null) MailScript.run(mail.key, mail.doc.openScript);
                     // 详情卡片到位后，才显示回信按 / 已回信信
                     setupReplyUi(mail);
                 }
@@ -1212,7 +1207,7 @@ public class TriMailDialog{
         Label[] typedRef = {null};
         // 优先使用每封信的 replySpeed；未设置（<=0）时默认 60 字符/秒
         Label typed = TriDrawIcon.typewriter(paper, text,
-            mail.replySpeed > 0 ? mail.replySpeed : 60f, Align.topLeft,
+            mail.doc != null && mail.doc.replySpeed > 0 ? mail.doc.replySpeed : 60f, Align.topLeft,
             () -> {
                 paper.row();
                 paper.add(typedRef[0]).left().top().growX().pad(12).row();
@@ -1246,7 +1241,9 @@ public class TriMailDialog{
     private static void sendReply(Table paper, TriMail mail){
         if(activeReplyPaperContent != paper || TriInbox.isReplied(mail)) return;
 
-        if(mail.onReply != null) mail.onReply.run();
+        if(mail.doc != null){
+            MailScript.run(mail.key, mail.doc.replyScript, "send");
+        }
         TriInbox.markReplied(mail);
         removeReplySend();
 
@@ -1540,31 +1537,28 @@ public class TriMailDialog{
         Image divider = divider();
         content.add(divider).growX().height(DIVIDER_THICKNESS).padLeft(12).padRight(12).row();
 
-        Label body = new Label(mail.body);
-        body.setWrap(true);
-        body.setAlignment(Align.topLeft);
-        // 底部 2px：使下方回信区紧贴正
-        content.add(body).left().top().growX().pad(12, 12, 2, 12).row();
+        // 正文：交给 MailRenderer 逐块渲染（标题/段落/列表/引用/分割线/图片/附件）
+        Table body = new Table();
+        body.top().left();
+        MailRenderer.render(body, mail);
 
-        // 附件：正文下方，用与发件 正文同款的分割线分隔；可点“收取附件”执行动
-        if(TriInbox.hasAttachment(mail)){
-            Image div2 = divider();
-            content.add(div2).growX().height(DIVIDER_THICKNESS).padLeft(12).padRight(12).row();
-            content.add("[accent]" + bundle("tri.mail.attachment") + mail.attachment).left().growX().pad(12).row();
+        // 用临时父表量出正文在固定宽度下的自然高度；超高时套 ScrollPane，避免撑破详情卡
+        Table probe = new Table();
+        probe.top().left();
+        probe.add(body).width(DETAIL_WIDTH - 24f);
+        probe.setWidth(DETAIL_WIDTH);
+        probe.validate();
+        float bodyHeight = Math.max(body.getPrefHeight(), Math.max(body.getHeight(), probe.getPrefHeight()));
 
-            TextButton collect = new TextButton(bundle("tri.mail.collect"));
-            boolean done = TriInbox.attachmentCollected(mail);
-            if(done){
-                collect.setText(bundle("tri.mail.collected"));
-                collect.setDisabled(true);
-            }
-            collect.clicked(() -> {
-                TriInbox.collectAttachment(mail);
-                collect.setText(bundle("tri.mail.collected"));
-                collect.setDisabled(true);
-                refreshReadState(); // 附件收取后刷新已读/未读状态（角标 + 列表）
-            });
-            content.add(collect).size(130f, 44f).pad(8).row();
+        float maxBody = Math.max(160f, Core.graphics.getHeight() - 340f);
+        if(bodyHeight > maxBody){
+            ScrollPane pane = new ScrollPane(body);
+            pane.setScrollingDisabled(true, false);
+            pane.setOverscroll(false, false);
+            pane.setFadeScrollBars(false);
+            content.add(pane).growX().height(maxBody).pad(8f, 12f, 2f, 12f).row();
+        }else{
+            content.add(body).left().top().growX().pad(8f, 12f, 2f, 12f).row();
         }
 
         // 回信按钮/回信纸改为详情卡片外部元素，不再放进正文 Table ?
@@ -1584,11 +1578,9 @@ public class TriMailDialog{
         content.add(readBtn).size(100f, 50f).pad(10);
     }
 
-    /** 回信正文：优先硬编码 replyText（中文示例信，不本地化）；否bundle（tri.mail.reply.<key>）。 */
+    /** 回信正文：直接取 md 的 reply 块（无回信块的邮件为空）。 */
     private static String replyTextOf(TriMail mail){
-        String text = mail.replyText != null ? mail.replyText : bundle("tri.mail.reply." + mail.key);
-        if(mail.replyText == null && text.equals("tri.mail.reply." + mail.key)) return ""; // 未配置保持空
-        return text;
+        return mail.doc == null || mail.doc.replyText == null ? "" : mail.doc.replyText;
     }
 
     /** 按当前分类过滤（历史按最后阅读时间倒序）。传入已解锁邮件列表，避免重复遍。 */

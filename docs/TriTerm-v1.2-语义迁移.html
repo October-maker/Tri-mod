@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>TriTerm v1.2 语义迁移表</title>
+<style>
+  :root{
+    --bg:#0b0e14; --panel:#11161f; --line:#263041;
+    --fg:#d8dee9; --muted:#8b98ab; --cyan:#88c0d0; --green:#a3be8c;
+    --yellow:#ebcb8b; --red:#bf616a; --purple:#b48ead;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:
+      radial-gradient(circle at 10% 0%, rgba(136,192,208,.12), transparent 34%),
+      radial-gradient(circle at 90% 100%, rgba(180,142,173,.10), transparent 38%),
+      var(--bg);
+    color:var(--fg);
+    font-family:"Cascadia Mono","Consolas","Microsoft YaHei",monospace;
+    padding:34px 42px 24px;
+  }
+  .wrap{max-width:1540px;margin:0 auto}
+  header{border-bottom:1px solid var(--line);padding-bottom:16px}
+  h1{font-size:32px;line-height:1.1;margin:0;color:#eceff4}
+  h1 span{color:var(--purple)}
+  .sub{color:var(--muted);font-size:13px;margin-top:7px}
+  h2{font-size:17px;color:var(--cyan);margin:20px 0 9px;letter-spacing:.4px}
+  h2 small{color:var(--muted);font-weight:400;font-size:11.5px;margin-left:8px}
+  table{width:100%;border-collapse:separate;border-spacing:0;background:var(--panel);border:1px solid var(--line);border-radius:9px;overflow:hidden}
+  thead th{background:linear-gradient(180deg,#1b2432,#151c27);color:var(--cyan);font-size:12px;text-align:left;padding:9px 12px;border-bottom:1px solid var(--line)}
+  thead th:nth-child(1){width:31%}
+  thead th:nth-child(2){width:16%}
+  thead th:nth-child(3){width:53%}
+  tbody td{padding:6px 12px;border-bottom:1px solid rgba(38,48,65,.6);font-size:11.8px;line-height:1.45;vertical-align:top}
+  tbody tr:nth-child(even){background:rgba(255,255,255,.018)}
+  tbody tr:last-child td{border-bottom:0}
+  td.old{color:var(--yellow)}
+  td.state{color:var(--red);white-space:nowrap}
+  td.new{color:#dbe3ee}
+  td.new em{font-style:normal;color:var(--green)}
+  .map thead th:nth-child(1){width:22%}
+  .map thead th:nth-child(2){width:36%}
+  .map thead th:nth-child(3){width:42%}
+  .map td.cmd{color:var(--yellow);font-size:12px}
+  .map td.api{color:#dbe3ee}
+  .map td.api em{font-style:normal;color:var(--cyan)}
+  .map td.risk{color:#b9c3d1;font-size:11.3px}
+  .note{margin-top:12px;padding:9px 13px;border-left:3px solid var(--purple);background:rgba(180,142,173,.07);color:#b9c3d1;font-size:11.6px;line-height:1.6;border-radius:0 7px 7px 0}
+  footer{display:flex;justify-content:space-between;color:#5d6b7e;font-size:10.5px;margin-top:10px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>TriTerm <span>v1.2 语义迁移表</span></h1>
+    <div class="sub">v1.1 已丢弃写法 × 替代命令 · 原生 API 的预留 Linux 映射（未实现）</div>
+  </header>
+
+  <h2>一、已丢弃的 v1.1 语义 <small>输入即报错 / command not found</small></h2>
+  <table>
+    <thead><tr><th>旧版语义</th><th>状态</th><th>v1.2 替代写法</th></tr></thead>
+    <tbody>
+      <tr><td class="old">dd if=... of=... bs=... --yes</td><td class="state">删除</td><td class="new"><em>echo &lt;block&gt; &gt; /world/&lt;x&gt;,&lt;y&gt;/block</em>（高危，yes）</td></tr>
+      <tr><td class="old">/proc/wave</td><td class="state">删除</td><td class="new"><em>/proc/sys/tri/wave</em></td></tr>
+      <tr><td class="old">/proc/wavetime</td><td class="state">删除</td><td class="new"><em>/proc/sys/tri/wavetime</em></td></tr>
+      <tr><td class="old">/proc/tps</td><td class="state">删除</td><td class="new"><em>/proc/tri/tps</em></td></tr>
+      <tr><td class="old">/proc/entities</td><td class="state">删除</td><td class="new"><em>/proc/tri/entities</em></td></tr>
+      <tr><td class="old">/sys/rules/&lt;key&gt;</td><td class="state">删除</td><td class="new"><em>/proc/sys/tri/rules/&lt;key&gt;</em></td></tr>
+      <tr><td class="old">/sys/zoom</td><td class="state">删除</td><td class="new"><em>/proc/sys/tri/render/zoom</em></td></tr>
+      <tr><td class="old">/sys/timescale</td><td class="state">删除</td><td class="new"><em>/proc/sys/tri/timescale</em></td></tr>
+      <tr><td class="old">/sys/weather</td><td class="state">删除</td><td class="new"><em>/proc/sys/tri/weather</em></td></tr>
+      <tr><td class="old">chmod 000 / chmod 755</td><td class="state">删除八进制</td><td class="new"><em>chmod u-x</em> / <em>chmod u+x</em></td></tr>
+      <tr><td class="old">chmod @user:+rwx</td><td class="state">删除</td><td class="new"><em>chmod u:user+rwx</em> 或 <em>setfacl -m u:user:rwx</em></td></tr>
+      <tr><td class="old">chmod ?type=&amp;team= 查询选择器</td><td class="state">删除</td><td class="new"><em>chmod -R ... /dev/buildings/by-type/&lt;type&gt;/by-team/&lt;team&gt;</em></td></tr>
+      <tr><td class="old">find /world -block &lt;name&gt; -team &lt;team&gt;</td><td class="state">删除</td><td class="new"><em>find /world -name &lt;glob&gt; -group &lt;team&gt;</em></td></tr>
+      <tr><td class="old">find /content -block &lt;name&gt;</td><td class="state">删除</td><td class="new"><em>find /content -name &lt;glob&gt;</em></td></tr>
+      <tr><td class="old">systemctl wave / spawner / time / weather 裸名</td><td class="state">删除</td><td class="new"><em>systemctl ... tri-wave.service</em> 等全名</td></tr>
+      <tr><td class="old">kill &lt;pid&gt; 立即摧毁</td><td class="state">删除</td><td class="new"><em>kill -KILL &lt;pid&gt;</em>；默认改为 <em>-TERM</em></td></tr>
+      <tr><td class="old">chown &lt;team&gt; 只写队伍</td><td class="state">删除歧义</td><td class="new"><em>chown :&lt;team&gt;</em>；<em>chown user:team</em> 同时改所有者</td></tr>
+      <tr><td class="old">写 /dev/buildings/&lt;x&gt;,&lt;y&gt;/team</td><td class="state">删除</td><td class="new"><em>chown :&lt;team&gt; ...</em>（属性 team 只读）</td></tr>
+      <tr><td class="old">默认模式“一律只读”</td><td class="state">删除</td><td class="new">普通用户按 owner / team-&lt;队伍&gt; / ACL 判定，可写自己或获授权的方块</td></tr>
+      <tr><td class="old">sudo / su 提权</td><td class="state">不提供</td><td class="new">返回 127；root 只在调试模式自动登录</td></tr>
+    </tbody>
+  </table>
+
+  <h2 class="map">二、原生 API 的 Linux 命令映射 <small>预留设计，本轮不实现；当前输入 command not found</small></h2>
+  <table class="map">
+    <thead><tr><th>拟用命令</th><th>对应原生 API / 扩展点</th><th>语义与风险</th></tr></thead>
+    <tbody>
+      <tr><td class="cmd">apparmor_parser -r /etc/tri/interactable.conf</td><td class="api"><em>Building.interactable(Team)</em></td><td class="risk">载入“队伍 → 可交互方块类型/实例”策略表。interactable 是实例方法，不能逐建筑覆写；只能替换 Vars.control.input 为 DesktopInput 子类，在 tileTap、tileConfig、tryBreakBlock、buildingControlSelect 拦截。与 TMI/MindustryX 输入冲突风险高。</td></tr>
+      <tr><td class="cmd">aa-status</td><td class="api">同上</td><td class="risk">列出当前交互策略、被拒绝的队伍/方块。</td></tr>
+      <tr><td class="cmd">mkdir /ui/&lt;parent&gt;/&lt;name&gt;</td><td class="api">Group.add / Table.add</td><td class="risk">在指定父节点下新建 UI 容器；无布局约束会错位。</td></tr>
+      <tr><td class="cmd">rmdir /ui/&lt;path&gt;</td><td class="api">Element.remove()</td><td class="risk">删除空容器；非空拒绝。误删 HUD 会导致界面残缺。</td></tr>
+      <tr><td class="cmd">mount --bind /ui/&lt;src&gt; /ui/&lt;dst&gt;</td><td class="api">Group.add + 重设 parent</td><td class="risk">把已有子树挂到另一个父节点；同一节点不能有两个父级，需先 umount。</td></tr>
+      <tr><td class="cmd">umount /ui/&lt;path&gt;</td><td class="api">Element.remove()</td><td class="risk">摘下子树但保留对象；持有引用可能内存泄漏。</td></tr>
+      <tr><td class="cmd">mount -t cell &lt;actor&gt; /ui/&lt;table&gt;/cells/&lt;r&gt;,&lt;c&gt;</td><td class="api">Cell.setElement(actor)</td><td class="risk">往指定单元格放 actor；Cell 行列包级私有，只能按 getCells() 顺序匹配。</td></tr>
+      <tr><td class="cmd">umount /ui/&lt;table&gt;/cells/&lt;r&gt;,&lt;c&gt;</td><td class="api">Cell.clearElement()</td><td class="risk">清空单元格；可能触发布局重排。</td></tr>
+      <tr><td class="cmd">mknod /ui/&lt;table&gt;/cells/&lt;r&gt;,&lt;c&gt; &lt;widget&gt;</td><td class="api">Table.add 生成新 Cell</td><td class="risk">新建单元格与 actor；行列推导偏移。</td></tr>
+      <tr><td class="cmd">ln -s /ui/&lt;path&gt; /ui/&lt;alias&gt;</td><td class="api">Element.name</td><td class="risk">给节点起可搜索别名，/ui/#alias 可达；重名按 BFS 首个命中。</td></tr>
+      <tr><td class="cmd">unlink /ui/&lt;alias&gt;</td><td class="api">Element.name = null</td><td class="risk">删除别名，不影响节点本身。</td></tr>
+      <tr><td class="cmd">chattr +i /ui/&lt;path&gt;</td><td class="api">自定义保护标记</td><td class="risk">禁止 rmdir/umount/chmod 改动该子树；需在 TriTermUiTree.self 之外增加保护集合。</td></tr>
+      <tr><td class="cmd">chattr -i /ui/&lt;path&gt;</td><td class="api">同上</td><td class="risk">解除保护。</td></tr>
+      <tr><td class="cmd">pivot_root /ui/&lt;newroot&gt;</td><td class="api"><em>Core.scene.root</em></td><td class="risk">把 Scene 根替换为指定子树，终端 /ui 从新根开始；旧根 HUD/窗口会失联，必须保留回滚路径。</td></tr>
+      <tr><td class="cmd">chroot /ui/&lt;path&gt;</td><td class="api"><em>Core.scene.root</em> + 路径前缀</td><td class="risk">只改终端视角根，不动物理 Scene；与 pivot_root 区分：chroot 是视图隔离。</td></tr>
+      <tr><td class="cmd">mount --move /ui/&lt;src&gt; /ui/&lt;dst&gt;</td><td class="api">Group.add</td><td class="risk">移动子树并保留顺序；顺序变化会影响 pathOf 索引。</td></tr>
+      <tr><td class="cmd">findmnt</td><td class="api">Core.scene.root 遍历</td><td class="risk">列出当前 UI 挂载树与根；只读。</td></tr>
+      <tr><td class="cmd">lsattr /ui/&lt;path&gt;</td><td class="api">Element 标志</td><td class="risk">显示 visible/name/保护位/cell 数；只读。</td></tr>
+      <tr><td class="cmd">insmod tri_ui_policy.ko / rmmod / lsmod</td><td class="api">输入层策略模块</td><td class="risk">动态加载/卸载交互策略；需要替换 DesktopInput，默认不启用。</td></tr>
+    </tbody>
+  </table>
+
+  <div class="note">
+    第一张表是“不能再用”的旧写法；第二张表是“还没有实现”的扩展位。两者互不替代：旧语义已彻底移除，预留命令只有在后续真正接入输入层 / Scene 层后才会注册。
+  </div>
+
+  <footer>
+    <span>TriTerm v1.2 · Triangle-mod</span>
+    <span>完整说明见 docs/TriTerm.md</span>
+  </footer>
+</div>
+</body>
+</html>

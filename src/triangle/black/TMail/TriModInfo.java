@@ -177,7 +177,8 @@ public final class TriModInfo{
                 String body = json.getString("body", "");
                 if(subject.isEmpty() && body.isEmpty()) throw new IllegalArgumentException("empty letter");
 
-                TriMail mail = new TriMail(key, sender, subject, body, TriInbox.always(), false);
+                MailDoc doc = MailDoc.plain(key, sender, subject, body);
+                TriMail mail = new TriMail(key, doc, TriInbox.always(), false);
                 Core.app.post(() -> ok.get(mail));
             }catch(Throwable t){
                 fetchLetter(path, key, localeIndex + 1, ok, fail);
@@ -257,7 +258,7 @@ public final class TriModInfo{
                 item.put("key", mail.key);
                 item.put("sender", mail.sender);
                 item.put("subject", mail.subject);
-                item.put("body", mail.body);
+                item.put("body", mail.doc.rawText());
                 array.add(item);
             }
             root.put("letters", array);
@@ -287,11 +288,11 @@ public final class TriModInfo{
                 Jval item = array.get(i);
                 String key = item.getString("key", "");
                 if(key.isEmpty()) continue;
-                mails.add(new TriMail(key,
-                    item.getString("sender", "TMail"),
-                    item.getString("subject", ""),
-                    item.getString("body", ""),
-                    TriInbox.always(), false));
+                String sender = item.getString("sender", "TMail");
+                String subject = item.getString("subject", "");
+                String body = item.getString("body", "");
+                MailDoc doc = MailDoc.plain(key, sender, subject, body);
+                mails.add(new TriMail(key, doc, TriInbox.always(), false));
             }
             TriInbox.replaceInfoMails(mails);
             lastRefresh = 0; // 允许资讯页打开时做一次后台更新

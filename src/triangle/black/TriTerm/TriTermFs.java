@@ -1,0 +1,1044 @@
+package triangle.black.TriTerm;
+
+import arc.Core;
+import arc.files.Fi;
+import arc.scene.Element;
+import arc.scene.ui.layout.Table;
+import arc.struct.ObjectMap;
+import arc.struct.Seq;
+import arc.util.Time;
+import mindustry.Vars;
+import mindustry.game.Rules;
+import mindustry.game.Team;
+import mindustry.gen.Building;
+import mindustry.gen.Groups;
+import mindustry.gen.Unit;
+import mindustry.type.Item;
+import mindustry.type.Liquid;
+import mindustry.type.UnitType;
+import mindustry.world.Block;
+import mindustry.world.Tile;
+import mindustry.world.blocks.environment.Floor;
+import triangle.black.TriDebugMode;
+
+import java.util.Locale;
+
+/**
+ * TriTerm v1.2 虚拟文件系统。
+ *
+ * <p>挂载点：{@code /proc} 运行时、{@code /proc/sys} 可写开关、{@code /sys} 内核信息、
+ * {@code /dev} 实体与 ACL、{@code /world} 地图、{@code /content} 内容注册表、
+ * {@code /ui} 整棵 Scene 树、{@code /etc} 账号/组/ACL、{@code /home} 脚本、{@code /var/log} 审计。
+ *
+ * <p>权限：root 绕过一切 ACL（不可变对象除外）；普通用户只能读，写方块需要该方块的
+ * {@code w} 位（默认 {@code o=r}，所以默认只能读）。
+ */
+public class TriTermFs{
+
+    public static final String VERSION = "Tri Linux 1.2";
+
+    public static final Seq<String> DIRS = Seq.with(
+        "/", "/proc", "/proc/tri", "/proc/sys", "/proc/sys/tri", "/proc/sys/tri/render", "/proc/sys/tri/rules",
+        "/sys", "/sys/kernel",
+        "/dev", "/dev/units", "/dev/buildings", "/dev/buildings/by-type", "/dev/buildings/by-team", "/dev/logic",
+        "/world", "/world/buildings", "/world/units", "/world/tiles",
+        "/content", "/content/blocks", "/content/items", "/content/units", "/content/liquids",
+        "/home", "/var", "/var/log", "/bin", "/tmp", "/etc"
+    );
+
+    public static final Seq<String> PROC_FILES = Seq.with("wave", "wavetime", "tps", "entities", "version", "uptime", "tick");
+
+    public static final Seq<String> RULE_KEYS = Seq.with(
+        "waves", "waveTimer", "waveSpacing", "initialWaveSpacing", "unitCap",
+        "infiniteResources", "buildSpeedMultiplier", "unitBuildSpeedMultiplier",
+        "unitDamageMultiplier", "unitHealthMultiplier", "unitCostMultiplier",
+        "solarMultiplier", "blockHealthMultiplier", "blockDamageMultiplier",
+        "reactorExplosions", "canGameOver", "fog", "lighting"
+    );
+
+    private static final ObjectMap<String, String> homeFiles = new ObjectMap<>();
+    private static final Seq<String> homeUsers = Seq.with(TriTermSession.ROOT_USER, TriTermSession.DEFAULT_USER);
+    private static final StringBuilder termLog = new StringBuilder();
+
+    static{
+        homeFiles.put("/home/TriSelf/.trishrc", "# TriSelf shell rc\n# 支持的命令见 help\n");
+        homeFiles.put("/home/someone/.trishrc", "# someone shell rc\n# 支持的命令见 help\n");
+    }
+
+    private TriTermFs(){}
+
+    // ---------------------------------------------------------------- 路径
+
+    /** 规范化路径：处理 ~、相对路径、. 与 ..（不依赖会话）。 */
+    public static String normalize(String path){
+        if(path == null || path.isEmpty()) return "/";
+        Seq<String> parts = new Seq<>();
+        for(String p : path.split("/")){
+            if(p.isEmpty() || p.equals(".")) continue;
+            if(p.equals("..")){
+                if(parts.size > 0) parts.remove(parts.size - 1);
+            }else{
+                parts.add(p);
+            }
+        }
+        return "/" + parts.toString("/");
+    }
+
+    public static String resolve(TriTermSession session, String path){
+        if(path == null || path.isEmpty()) return session.cwd;
+        // @ 是当前引用别名：@ 等价于引用路径，@/子路径 等价于在引用对象下继续寻址。
+        if(path.equals("@") || path.startsWith("@/")){
+            String ref = TriTermRef.path();
+            if(ref != null) path = ref + path.substring(1);
+        }
+        if(path.equals("~")) return session.home;
+        if(path.startsWith("~/")) path = session.home + path.substring(1);
+        if(!path.startsWith("/")) path = (session.cwd.equals("/") ? "" : session.cwd) + "/" + path;
+        return normalize(path);
+    }
+
+    public static boolean isHome(String path){
+        return path != null && path.startsWith("/home/") && path.indexOf('/', 6) < 0;
+    }
+
+    public static void ensureHome(String user){
+        if(user == null || user.isEmpty()) return;
+        if(!homeUsers.contains(user, false)) homeUsers.add(user);
+        String rc = "/home/" + user + "/.trishrc";
+        if(!homeFiles.containsKey(rc)) homeFiles.put(rc, "# " + user + " shell rc\n# 支持的命令见 help\n");
+    }
+
+    // ---------------------------------------------------------------- 目录判定
+
+    public static boolean isDir(String path){
+        String p = normalize(path);
+        if(DIRS.contains(p, false)) return true;
+        if(isHome(p)) return true;
+        if(TriTermUiTree.isUiPath(p)) return TriTermUiTree.isDir(p);
+
+        if(p.startsWith("/dev/units/")) return unit(p) != null && p.split("/").length == 4;
+
+        if(p.startsWith("/dev/buildings/")){
+            String[] parts = p.substring("/dev/buildings/".length()).split("/");
+            if(parts.length >= 1 && "by-type".equals(parts[0])){
+                if(parts.length == 2) return Vars.content.block(parts[1]) != null;
+                if(parts.length == 3) return Vars.content.block(parts[1]) != null;
+                if(parts.length == 4 && "by-team".equals(parts[2])){
+                    return Vars.content.block(parts[1]) != null && TriTermOwner.teamByName(parts[3]) != null;
+                }
+                return false;
+            }
+            if(parts.length >= 1 && "by-team".equals(parts[0])){
+                if(parts.length == 2) return TriTermOwner.teamByName(parts[1]) != null;
+                if(parts.length == 3) return TriTermOwner.teamByName(parts[1]) != null;
+                if(parts.length == 4 && "by-type".equals(parts[2])){
+                    return TriTermOwner.teamByName(parts[1]) != null && Vars.content.block(parts[3]) != null;
+                }
+                return false;
+            }
+            if(parts.length == 1){
+                int[] xy = parseCoord(parts[0]);
+                return xy != null && buildingAt(xy[0], xy[1]) != null;
+            }
+            if(parts.length == 2){
+                int[] xy = parseCoord(parts[0]);
+                if(xy == null || buildingAt(xy[0], xy[1]) == null) return false;
+                return parts[1].equals("items") || parts[1].equals("liquids") || parts[1].equals("power");
+            }
+            return false;
+        }
+
+        if(p.startsWith("/content/")){
+            String[] parts = p.substring("/content/".length()).split("/");
+            if(parts.length == 2){
+                if("blocks".equals(parts[0])) return Vars.content.block(parts[1]) != null;
+                if("items".equals(parts[0])) return Vars.content.item(parts[1]) != null;
+                if("units".equals(parts[0])) return Vars.content.unit(parts[1]) != null;
+                if("liquids".equals(parts[0])) return Vars.content.liquid(parts[1]) != null;
+            }
+            return false;
+        }
+
+        if(p.startsWith("/world/")){
+            String[] parts = p.substring("/world/".length()).split("/");
+            if(parts.length == 1){
+                int[] xy = parseCoord(parts[0]);
+                return xy != null && tile(xy[0], xy[1]) != null;
+            }
+            return false;
+        }
+        return false;
+    }
+
+    public static boolean exists(String path){
+        String p = normalize(path);
+        if(isDir(p)) return true;
+        if(homeFiles.containsKey(p)) return true;
+        if(p.startsWith("/proc/tri/")) return PROC_FILES.contains(p.substring("/proc/tri/".length()), false);
+        if(p.startsWith("/proc/sys/tri/")){
+            String rest = p.substring("/proc/sys/tri/".length());
+            if(rest.equals("wave") || rest.equals("wavetime") || rest.equals("timescale") || rest.equals("weather")) return true;
+            if(rest.equals("render/zoom")) return true;
+            if(rest.startsWith("rules/")) return RULE_KEYS.contains(rest.substring(6), false);
+            return false;
+        }
+        if(p.equals("/sys/kernel/version")) return true;
+        if(p.equals("/etc/passwd") || p.equals("/etc/group") || p.equals("/etc/acl")) return true;
+        if(p.equals("/var/log/term.log") || p.equals("/var/log/journal")) return true;
+        if(p.startsWith("/bin/")) return binNames().contains(p.substring(5), false);
+        if(TriTermUiTree.isUiPath(p)) return uiExists(p);
+        if(p.startsWith("/dev/buildings/")) return buildingFile(p);
+        if(p.startsWith("/dev/units/")) return unitFile(p);
+        if(p.startsWith("/dev/logic/")) return building(p) != null;
+        if(p.startsWith("/world/")){
+            if(p.equals("/world/width") || p.equals("/world/height") || p.equals("/world/tile_count")
+                    || p.equals("/world/build_count") || p.equals("/world/unit_count")) return true;
+            return worldFile(p);
+        }
+        if(p.startsWith("/content/")) return contentFile(p);
+        return false;
+    }
+
+    // ---------------------------------------------------------------- 列举
+
+    public static Seq<String> list(String path){
+        String p = normalize(path);
+        Seq<String> out = new Seq<>();
+        if(p.equals("/")){
+            out.addAll("proc", "sys", "dev", "world", "content", "ui", "etc", "home", "var", "bin", "tmp");
+            return out;
+        }
+        if(p.equals("/proc")){
+            out.addAll("tri", "sys");
+        }else if(p.equals("/proc/tri")){
+            out.addAll(PROC_FILES);
+        }else if(p.equals("/proc/sys")){
+            out.add("tri");
+        }else if(p.equals("/proc/sys/tri")){
+            out.addAll("wave", "wavetime", "timescale", "weather", "render", "rules");
+        }else if(p.equals("/proc/sys/tri/render")){
+            out.add("zoom");
+        }else if(p.equals("/proc/sys/tri/rules")){
+            out.addAll(RULE_KEYS);
+        }else if(p.equals("/sys")){
+            out.add("kernel");
+        }else if(p.equals("/sys/kernel")){
+            out.add("version");
+        }else if(p.equals("/dev")){
+            out.addAll("units", "buildings", "logic");
+        }else if(p.equals("/dev/units")){
+            Groups.unit.each(u -> out.add(String.valueOf(u.id)));
+        }else if(p.startsWith("/dev/units/")){
+            Unit u = unit(p);
+            if(u != null) out.addAll("health", "maxHealth", "team", "type", "x", "y", "rotation");
+        }else if(p.equals("/dev/buildings")){
+            out.addAll("by-type", "by-team");
+            int count = 0;
+            for(Building b : allBuildings()){
+                if(count++ >= 400) break;
+                out.add(pos(b));
+            }
+        }else if(p.equals("/dev/buildings/by-type")){
+            Seq<String> names = new Seq<>();
+            for(Building b : allBuildings()){
+                if(!names.contains(b.block.name, false)) names.add(b.block.name);
+            }
+            out.addAll(names);
+        }else if(p.startsWith("/dev/buildings/by-type/")){
+            String[] parts = p.substring("/dev/buildings/by-type/".length()).split("/");
+            if(parts.length == 1){
+                out.add("by-team");
+                for(Building b : buildingsIn("type", parts[0])){
+                    out.add(pos(b));
+                }
+            }else if(parts.length == 3 && "by-team".equals(parts[1])){
+                for(Building b : buildingsIn("type-team", parts[0] + "|" + parts[2])){
+                    out.add(pos(b));
+                }
+            }
+        }else if(p.equals("/dev/buildings/by-team")){
+            for(Team team : Team.all){
+                if(teamActive(team)) out.add(team.name);
+            }
+        }else if(p.startsWith("/dev/buildings/by-team/")){
+            String[] parts = p.substring("/dev/buildings/by-team/".length()).split("/");
+            if(parts.length == 1){
+                out.add("by-type");
+                for(Building b : buildingsIn("team", parts[0])){
+                    out.add(pos(b));
+                }
+            }else if(parts.length == 3 && "by-type".equals(parts[1])){
+                for(Building b : buildingsIn("type-team", parts[2] + "|" + parts[0])){
+                    out.add(pos(b));
+                }
+            }
+        }else if(p.startsWith("/dev/buildings/")){
+            Building b = building(p);
+            if(b != null){
+                String[] parts = p.substring("/dev/buildings/".length()).split("/");
+                if(parts.length == 1){
+                    out.addAll("pid", "health", "maxHealth", "enabled", "team", "block", "rotation", "config", "power", "items", "liquids");
+                }else if("items".equals(parts[1])){
+                    Vars.content.items().each(i -> out.add(i.name));
+                }else if("liquids".equals(parts[1])){
+                    Vars.content.liquids().each(l -> out.add(l.name));
+                }else if("power".equals(parts[1])){
+                    out.add("status");
+                }
+            }
+        }else if(p.equals("/dev/logic")){
+            for(Building b : allBuildings()){
+                if(b.block instanceof mindustry.world.blocks.logic.LogicBlock) out.add(pos(b));
+            }
+        }else if(p.equals("/world")){
+            out.addAll("width", "height", "tile_count", "build_count", "unit_count", "buildings", "units", "tiles");
+        }else if(p.equals("/world/buildings")){
+            int count = 0;
+            for(Building b : allBuildings()){
+                if(count++ >= 400) break;
+                out.add(pos(b));
+            }
+        }else if(p.equals("/world/units")){
+            Groups.unit.each(u -> out.add(String.valueOf(u.id)));
+        }else if(p.equals("/world/tiles")){
+            int count = 0;
+            for(int y = 0; y < Vars.world.height() && count < 400; y++){
+                for(int x = 0; x < Vars.world.width() && count < 400; x++){
+                    out.add(x + "," + y);
+                    count++;
+                }
+            }
+        }else if(p.startsWith("/world/")){
+            out.addAll("x", "y", "block", "floor", "overlay", "team", "building");
+        }else if(p.equals("/content")){
+            out.addAll("blocks", "items", "units", "liquids");
+        }else if(p.equals("/content/blocks")){
+            Vars.content.blocks().each(b -> out.add(b.name));
+        }else if(p.equals("/content/items")){
+            Vars.content.items().each(i -> out.add(i.name));
+        }else if(p.equals("/content/units")){
+            Vars.content.units().each(u -> out.add(u.name));
+        }else if(p.equals("/content/liquids")){
+            Vars.content.liquids().each(l -> out.add(l.name));
+        }else if(p.startsWith("/content/")){
+            Object target = contentTarget(p);
+            if(target != null) out.addAll(TriTermProperty.list(target));
+        }else if(p.equals("/etc")){
+            out.addAll("passwd", "group", "acl");
+        }else if(p.equals("/home")){
+            out.addAll(homeUsers);
+        }else if(isHome(p)){
+            ensureHome(p.substring(6));
+            String prefix = p + "/";
+            out.add(".trishrc");
+            homeFiles.each((k, v) -> {
+                if(k.startsWith(prefix) && k.indexOf('/', prefix.length()) < 0){
+                    out.add(k.substring(prefix.length()));
+                }
+            });
+        }else if(p.equals("/var")){
+            out.add("log");
+        }else if(p.equals("/var/log")){
+            out.addAll("term.log", "journal");
+        }else if(p.equals("/bin")){
+            out.addAll(binNames());
+        }else if(TriTermUiTree.isUiPath(p)){
+            out.addAll(TriTermUiTree.list(p));
+        }
+        return out;
+    }
+
+    private static Seq<String> binNames(){
+        return Seq.with("sh", "ls", "cat", "echo", "grep", "find", "stat", "chmod", "chown", "setfacl", "getfacl",
+                "ps", "pgrep", "kill", "systemctl", "journalctl", "sysctl", "uname", "id", "whoami", "pwd", "cd", "env");
+    }
+
+    private static boolean teamActive(Team team){
+        for(Building b : allBuildings()){
+            if(b.team == team) return true;
+        }
+        return false;
+    }
+
+    // ---------------------------------------------------------------- 读取
+
+    public static String read(String path){
+        return read(null, path);
+    }
+
+    public static String read(TriTermSession session, String path){
+        String p = normalize(path);
+        try{
+            if(TriTermUiTree.isUiPath(p)) return readUi(p);
+            if(p.startsWith("/proc/tri/")) return procRead(p.substring("/proc/tri/".length()));
+            if(p.startsWith("/proc/sys/tri/")) return sysRead(p.substring("/proc/sys/tri/".length()));
+            if(p.equals("/sys/kernel/version")) return VERSION + " (Mindustry 160.8)";
+            if(p.equals("/etc/passwd")){
+                StringBuilder sb = new StringBuilder();
+                for(String u : TriTermOwner.users(session)) sb.append(TriTermOwner.passwdLine(session, u)).append('\n');
+                return sb.toString();
+            }
+            if(p.equals("/etc/group")){
+                StringBuilder sb = new StringBuilder();
+                for(String g : TriTermOwner.groups(session)) sb.append(TriTermOwner.groupLine(g)).append('\n');
+                return sb.toString();
+            }
+            if(p.equals("/etc/acl")) return TriTermAcl.dump();
+            if(p.equals("/var/log/term.log") || p.equals("/var/log/journal")) return termLog.toString();
+            if(p.startsWith("/dev/buildings/")){
+                Building b = building(p);
+                if(b == null) return "cat: " + p + ": No such building";
+                String[] parts = p.substring("/dev/buildings/".length()).split("/");
+                if(parts.length >= 2){
+                    if("power".equals(parts[1]) && parts.length == 2) return b.status() == null ? "ok" : b.status().name();
+                    if(parts.length == 2 && !"items".equals(parts[1]) && !"liquids".equals(parts[1])){
+                        return TriTermProperty.read(b, parts[1]);
+                    }
+                    if(parts.length == 3){
+                        return TriTermProperty.read(b, parts[1] + "/" + parts[2]);
+                    }
+                    return "cat: " + p + ": Is a directory";
+                }
+                return describeBuilding(b);
+            }
+            if(p.startsWith("/dev/units/")){
+                Unit u = unit(p);
+                if(u == null) return "cat: " + p + ": No such unit";
+                String[] parts = p.substring("/dev/units/".length()).split("/");
+                if(parts.length == 1) return TriTermProperty.read(u, "pid") + "\n" + TriTermProc.describe(u);
+                if(parts.length == 2) return TriTermProperty.read(u, parts[1]);
+                return "cat: " + p + ": Is a directory";
+            }
+            if(p.startsWith("/dev/logic/")){
+                Building b = building(p);
+                if(b instanceof mindustry.world.blocks.logic.LogicBlock.LogicBuild){
+                    return ((mindustry.world.blocks.logic.LogicBlock.LogicBuild)b).code;
+                }
+                return "cat: " + p + ": No such logic processor";
+            }
+            if(p.startsWith("/world/")){
+                String[] parts = p.substring("/world/".length()).split("/");
+                if(parts.length == 1 && !parts[0].equals("buildings") && !parts[0].equals("units") && !parts[0].equals("tiles")){
+                    if(parts[0].equals("width")) return Integer.toString(Vars.world.width());
+                    if(parts[0].equals("height")) return Integer.toString(Vars.world.height());
+                    if(parts[0].equals("tile_count")) return Integer.toString(Vars.world.width() * Vars.world.height());
+                    if(parts[0].equals("build_count")) return Integer.toString(allBuildings().size);
+                    if(parts[0].equals("unit_count")) return Integer.toString(Groups.unit.size());
+                    int[] xy = parseCoord(parts[0]);
+                    Tile t = xy == null ? null : tile(xy[0], xy[1]);
+                    if(t == null) return "cat: " + p + ": No such tile";
+                    return describeTile(t);
+                }
+                if(parts.length == 2){
+                    int[] xy = parseCoord(parts[0]);
+                    Tile t = xy == null ? null : tile(xy[0], xy[1]);
+                    if(t == null) return "cat: " + p + ": No such tile";
+                    return TriTermProperty.read(t, parts[1]);
+                }
+                return "cat: " + p + ": Is a directory";
+            }
+            if(p.startsWith("/content/")){
+                Object target = contentTarget(p);
+                if(target != null){
+                    String[] parts = p.substring("/content/".length()).split("/");
+                    if(parts.length == 2) return describeContent(target);
+                    return TriTermProperty.read(target, parts[2]);
+                }
+                return "cat: " + p + ": Is a directory";
+            }
+            if(homeFiles.containsKey(p)) return homeFiles.get(p);
+            if(p.startsWith("/bin/")) return "#!/bin/trish\n# " + p.substring(5) + " is a TriTerm builtin\n";
+            if(isDir(p)) return "cat: " + p + ": Is a directory";
+            return "cat: " + p + ": No such file or directory";
+        }catch(Throwable t){
+            return "cat: " + p + ": " + TriTermProperty.shortMessage(t);
+        }
+    }
+
+    private static String procRead(String leaf){
+        if(leaf.equals("wave")) return Integer.toString(Vars.state.wave);
+        if(leaf.equals("wavetime")) return String.format(Locale.ROOT, "%.1f", Vars.state.wavetime / 60f);
+        if(leaf.equals("tps")) return Integer.toString((int)(60f / Math.max(Time.delta, 0.0001f)));
+        if(leaf.equals("entities")) return "units=" + Groups.unit.size() + "\nbuildings=" + allBuildings().size + "\nbullets=" + Groups.bullet.size();
+        if(leaf.equals("version")) return VERSION + " (Mindustry 160.8)";
+        if(leaf.equals("uptime")){
+            long seconds = (long)(Vars.state.tick / 60.0);
+            return String.format(Locale.ROOT, "%02d:%02d:%02d up", seconds / 3600, (seconds % 3600) / 60, seconds % 60);
+        }
+        if(leaf.equals("tick")) return Long.toString((long)Vars.state.tick);
+        return "No such proc entry";
+    }
+
+    private static String sysRead(String leaf){
+        if(leaf.equals("wave")) return Integer.toString(Vars.state.wave);
+        if(leaf.equals("wavetime")) return String.format(Locale.ROOT, "%.1f", Vars.state.wavetime / 60f);
+        if(leaf.equals("timescale")) return String.format(Locale.ROOT, "%.2f", TriTerm.timescale);
+        if(leaf.equals("weather")){
+            StringBuilder sb = new StringBuilder();
+            Vars.state.rules.weather.each(w -> sb.append(w.weather.name).append(' '));
+            return sb.length() == 0 ? "(none)" : sb.toString().trim();
+        }
+        if(leaf.equals("render/zoom")) return String.format(Locale.ROOT, "min=%.2f max=%.2f", Vars.renderer.minZoom, Vars.renderer.maxZoom);
+        if(leaf.startsWith("rules/")) return ruleGet(leaf.substring(6));
+        return "No such sysctl entry";
+    }
+
+    private static String readUi(String p){
+        if(p.endsWith("/cells")){
+            Element owner = TriTermUiTree.resolve(p.substring(0, p.length() - 6));
+            if(owner instanceof Table){
+                StringBuilder sb = new StringBuilder();
+                for(String line : TriTermUiTree.cellLines((Table)owner)) sb.append(line).append('\n');
+                return sb.toString();
+            }
+            return "cat: " + p + ": Not a table";
+        }
+        if(p.contains("/cells/")){
+            Element owner = TriTermUiTree.resolve(p.substring(0, p.indexOf("/cells/")));
+            if(owner instanceof Table){
+                String coord = p.substring(p.indexOf("/cells/") + 7);
+                String[] rc = coord.split(",");
+                if(rc.length == 2){
+                    Element actor = TriTermUiTree.cellAt((Table)owner, parseInt(rc[0]), parseInt(rc[1]));
+                    return actor == null ? "(empty cell)" : TriTermUiTree.describe(actor);
+                }
+            }
+            return "cat: " + p + ": No such cell";
+        }
+        Element e = TriTermUiTree.resolve(p);
+        if(e == null) return "cat: " + p + ": No such UI node";
+        if(e instanceof Table){
+            return TriTermUiTree.describe(e) + "\n" + String.join("\n", TriTermUiTree.cellLines((Table)e));
+        }
+        return TriTermUiTree.describe(e);
+    }
+
+    // ---------------------------------------------------------------- 写入
+
+    public static class Outcome{
+        public int code;
+        public String text = "";
+        public boolean pending;
+
+        public static Outcome ok(String text){
+            Outcome o = new Outcome();
+            o.text = text;
+            return o;
+        }
+
+        public static Outcome err(String text){
+            Outcome o = new Outcome();
+            o.code = 1;
+            o.text = text;
+            return o;
+        }
+    }
+
+    /** 写属性；返回 Outcome（pending=true 表示已挂起，等待 yes）。 */
+    public static Outcome write(TriTermSession session, String path, String value, boolean append){
+        String p = normalize(path);
+        if(session == null) return Outcome.err("Permission denied");
+
+        try{
+            if(p.startsWith("/proc/sys/tri/")) return writeSys(session, p.substring("/proc/sys/tri/".length()), value);
+            if(p.startsWith("/proc/") || p.startsWith("/sys/")) return Outcome.err("Read-only file system");
+            if(p.equals("/etc/passwd") || p.equals("/etc/group") || p.startsWith("/etc/")) return Outcome.err("Read-only file system");
+
+            if(p.startsWith("/dev/buildings/")) return writeBuilding(session, p, value, append);
+            if(p.startsWith("/dev/units/")) return writeUnit(session, p, value, append);
+            if(p.startsWith("/dev/logic/")) return Outcome.err("Read-only file system");
+            if(p.startsWith("/world/")) return writeWorld(session, p, value, append);
+            if(p.startsWith("/content/")) return writeContent(session, p, value, append);
+            if(TriTermUiTree.isUiPath(p)) return writeUi(session, p, value, append);
+            if(p.startsWith("/var/log/journal")){
+                if(!session.isRoot()) return Outcome.err("Permission denied");
+                termLog.append(value).append('\n');
+                return Outcome.ok("");
+            }
+            if(p.startsWith(session.home + "/") || (session.isRoot() && p.startsWith("/home/"))){
+                ensureHome(session.user);
+                homeFiles.put(p, append && homeFiles.containsKey(p) ? homeFiles.get(p) + value : value);
+                return Outcome.ok("");
+            }
+            if(isDir(p)) return Outcome.err("Is a directory");
+            return Outcome.err("Permission denied");
+        }catch(Throwable t){
+            return Outcome.err(TriTermProperty.shortMessage(t));
+        }
+    }
+
+    private static Outcome writeSys(TriTermSession session, String leaf, String value){
+        if(!session.isRoot()) return Outcome.err("Operation not permitted");
+        if(leaf.equals("wave")){
+            Vars.state.wave = parseInt(value);
+            return Outcome.ok("");
+        }
+        if(leaf.equals("wavetime")){
+            Vars.state.wavetime = parseFloat(value) * 60f;
+            return Outcome.ok("");
+        }
+        if(leaf.equals("timescale")){
+            TriTerm.timescale = Math.max(0.05f, Math.min(10f, parseFloat(value)));
+            TriTerm.applyTimescale();
+            return Outcome.ok("");
+        }
+        if(leaf.equals("weather")){
+            if("none".equalsIgnoreCase(value) || "clear".equalsIgnoreCase(value)){
+                Vars.state.rules.weather.clear();
+                return Outcome.ok("");
+            }
+            return Outcome.err("Operation not supported: weather 类型由地图规则定义，只能写入 none/clear");
+        }
+        if(leaf.equals("render/zoom")){
+            float v = Math.max(0.1f, Math.min(50f, parseFloat(value)));
+            Vars.renderer.minZoom = v;
+            Vars.renderer.maxZoom = Math.max(v, 20f);
+            return Outcome.ok("");
+        }
+        if(leaf.startsWith("rules/")){
+            String err = ruleSet(leaf.substring(6), value);
+            return err == null ? Outcome.ok("") : Outcome.err(err);
+        }
+        return Outcome.err("No such sysctl entry");
+    }
+
+    private static Outcome writeBuilding(TriTermSession session, String p, String value, boolean append){
+        Building b = building(p);
+        if(b == null) return Outcome.err("No such building");
+        String[] parts = p.substring("/dev/buildings/".length()).split("/");
+        if(parts.length < 2) return Outcome.err("Is a directory");
+        String prop;
+        if(parts.length == 2){
+            prop = parts[1];
+        }else if(parts.length == 3){
+            prop = parts[1] + "/" + parts[2];
+        }else{
+            return Outcome.err("Is a directory");
+        }
+        int need = (prop.equals("enabled") || prop.equals("config")) ? TriTermAcl.X : TriTermAcl.W;
+        if(session.isRoot() || (TriTermAcl.mode(session, b) & need) != 0){
+            // allowed
+        }else{
+            return Outcome.err("Permission denied");
+        }
+        if("items".equals(parts[1]) || "liquids".equals(parts[1]) || "power".equals(parts[1])){
+            return Outcome.err("Is a directory");
+        }
+        if(append) return Outcome.err("Operation not supported: 属性写入不支持追加");
+        TriTermProperty.Write w = TriTermProperty.plan(session, b, prop, value, session.rawWrite);
+        return apply(session, w, p);
+    }
+
+    private static Outcome writeUnit(TriTermSession session, String p, String value, boolean append){
+        Unit u = unit(p);
+        if(u == null) return Outcome.err("No such unit");
+        if(!(session.isRoot() || TriTermOwner.ownerName(u).equals(session.user))) return Outcome.err("Permission denied");
+        String[] parts = p.substring("/dev/units/".length()).split("/");
+        if(parts.length < 2) return Outcome.err("Is a directory");
+        if(append) return Outcome.err("Operation not supported: 属性写入不支持追加");
+        TriTermProperty.Write w = TriTermProperty.plan(session, u, parts[1], value, session.rawWrite);
+        return apply(session, w, p);
+    }
+
+    private static Outcome writeWorld(TriTermSession session, String p, String value, boolean append){
+        if(!session.isRoot()) return Outcome.err("Operation not permitted");
+        String[] parts = p.substring("/world/".length()).split("/");
+        if(parts.length < 2) return Outcome.err("Is a directory");
+        int[] xy = parseCoord(parts[0]);
+        Tile t = xy == null ? null : tile(xy[0], xy[1]);
+        if(t == null) return Outcome.err("No such tile");
+        if(append) return Outcome.err("Operation not supported: 属性写入不支持追加");
+        TriTermProperty.Write w = TriTermProperty.plan(session, t, parts[1], value, session.rawWrite);
+        return apply(session, w, p);
+    }
+
+    private static Outcome writeContent(TriTermSession session, String p, String value, boolean append){
+        if(!session.isRoot()) return Outcome.err("Operation not permitted");
+        Object target = contentTarget(p);
+        if(target == null) return Outcome.err("No such content");
+        String[] parts = p.substring("/content/".length()).split("/");
+        if(parts.length < 3) return Outcome.err("Is a directory");
+        if(append) return Outcome.err("Operation not supported: 属性写入不支持追加");
+        TriTermProperty.Write w = TriTermProperty.plan(session, target, parts[2], value, session.rawWrite);
+        return apply(session, w, p);
+    }
+
+    private static Outcome writeUi(TriTermSession session, String p, String value, boolean append){
+        if(!session.isRoot()) return Outcome.err("Operation not permitted");
+        if(p.endsWith("/cells")) return Outcome.err("Is a directory");
+        if(p.contains("/cells/")) return Outcome.err("Read-only file system: 单元格 actor 需通过属性路径修改");
+        Element e = TriTermUiTree.resolve(p);
+        if(e == null) return Outcome.err("No such UI node");
+        if(TriTermUiTree.self(e)) return Outcome.err("Operation not permitted: 不允许修改 TriTerm 自身窗口");
+        String leaf = p.substring(p.lastIndexOf('/') + 1);
+        if(append) return Outcome.err("Operation not supported: 属性写入不支持追加");
+        TriTermProperty.Write w = TriTermProperty.plan(session, e, leaf, value, session.rawWrite);
+        return apply(session, w, p);
+    }
+
+    private static Outcome apply(TriTermSession session, TriTermProperty.Write w, String path){
+        if(!w.ok) return Outcome.err(w.error);
+        if(w.high){
+            String warn = w.warning;
+            TriTermConfirm.ask(session, warn, () -> {
+                w.action.run();
+                return TriTermDispatch.result("'" + path + "' 已写入。", 0);
+            });
+            Outcome o = new Outcome();
+            o.pending = true;
+            o.text = warn + "\n" + TriTermConfirm.tip();
+            return o;
+        }
+        w.action.run();
+        return Outcome.ok(w.result + "\n");
+    }
+
+    // ---------------------------------------------------------------- 描述/长格式
+
+    /** `ls -l` 的一行；普通模式只返回名字。 */
+    public static String lsEntry(TriTermSession session, String dir, String name, boolean longFormat){
+        String full = (dir.equals("/") ? "" : dir) + "/" + name;
+        if(TriTermUiTree.isUiPath(full)){
+            if(!longFormat) return name;
+            boolean isDirectory = TriTermUiTree.isDir(full);
+            Element e = TriTermUiTree.resolve(full);
+            String desc = e == null ? "" : " -> " + TriTermUiTree.describe(e);
+            return (isDirectory ? "drwxr-xr-x" : "-rw-r--r--") + " root     root     " + name + desc;
+        }
+        if(longFormat){
+            if(isDir(full)){
+                return "drwxr-xr-x root     root     " + name;
+            }
+            if(full.startsWith("/dev/buildings/") && building(full) != null){
+                Building b = building(full);
+                int[] cls = TriTermAcl.baseMode(b);
+                int mode = (cls[0] << 6) | (cls[1] << 3) | cls[2];
+                return "-" + TriTermAcl.rwx(cls[0]) + TriTermAcl.rwx(cls[1]) + TriTermAcl.rwx(cls[2])
+                        + " " + TriTermOwner.ownerName(b) + " " + TriTermOwner.groupName(b) + " " + name;
+            }
+            return "-rw-r--r-- root     root     " + name;
+        }
+        return name;
+    }
+
+    public static String describeBuilding(Building b){
+        StringBuilder sb = new StringBuilder();
+        sb.append("pid=").append(b.id).append('\n');
+        sb.append("block=").append(b.block.name).append('\n');
+        sb.append("team=").append(b.team.name).append('\n');
+        sb.append("health=").append(b.health).append('/').append(b.maxHealth).append('\n');
+        sb.append("rotation=").append(b.rotation).append('\n');
+        sb.append("enabled=").append(b.enabled).append('\n');
+        sb.append("config=").append(b.config()).append('\n');
+        sb.append("owner=").append(TriTermOwner.ownerName(b)).append('\n');
+        sb.append("group=").append(TriTermOwner.groupName(b)).append('\n');
+        return sb.toString();
+    }
+
+    public static String describeTile(Tile t){
+        return "x=" + t.x + "\ny=" + t.y + "\nblock=" + t.block().name + "\nfloor=" + t.floor().name
+                + "\noverlay=" + (t.overlay() == null ? "none" : t.overlay().name)
+                + "\nteam=" + (t.team() == null ? "none" : t.team().name)
+                + "\nbuilding=" + (t.build == null ? "none" : t.build.id);
+    }
+
+    public static String describeContent(Object target){
+        StringBuilder sb = new StringBuilder();
+        for(String prop : TriTermProperty.list(target)){
+            sb.append(prop).append('=').append(TriTermProperty.read(target, prop)).append('\n');
+        }
+        return sb.toString();
+    }
+
+    /** stat 的详细输出。 */
+    public static String statLines(TriTermSession session, String path){
+        String p = normalize(path);
+        if(p.startsWith("/dev/buildings/") && building(p) != null){
+            Building b = building(p);
+            int[] cls = TriTermAcl.baseMode(b);
+            StringBuilder sb = new StringBuilder();
+            sb.append("  File: ").append(p).append('\n');
+            sb.append("  Type: building\n");
+            sb.append("  Block: ").append(b.block.name).append("  Team: ").append(b.team.name).append('\n');
+            sb.append("  Health: ").append(b.health).append('/').append(b.maxHealth).append('\n');
+            sb.append("  Access: (").append(String.format(Locale.ROOT, "%03o", (cls[0] << 6) | (cls[1] << 3) | cls[2]))
+                    .append('/').append(TriTermAcl.rwx(cls[0])).append(TriTermAcl.rwx(cls[1])).append(TriTermAcl.rwx(cls[2]))
+                    .append(")  Uid: (").append("0/").append(TriTermOwner.ownerName(b))
+                    .append(")  Gid: (").append(TriTermOwner.gidOf(TriTermOwner.groupName(b))).append('/')
+                    .append(TriTermOwner.groupName(b)).append(")\n");
+            sb.append(TriTermAcl.statText(b));
+            return sb.toString();
+        }
+        if(p.startsWith("/dev/units/") && unit(p) != null){
+            Unit u = unit(p);
+            return "  File: " + p + "\n  Type: unit\n  Type: " + u.type.name + "\n  Team: " + u.team.name
+                    + "\n  Health: " + u.health + "/" + u.maxHealth + "\n  Pos: " + u.x + "," + u.y + "\n";
+        }
+        if(TriTermUiTree.isUiPath(p)){
+            Element e = TriTermUiTree.resolve(p);
+            return "  File: " + p + "\n  Type: ui\n  " + TriTermUiTree.describe(e) + "\n";
+        }
+        if(exists(p)){
+            boolean dir = isDir(p);
+            String content;
+            try{
+                content = dir ? "" : read(session, p);
+            }catch(Throwable t){
+                content = "";
+            }
+            return "  File: " + p + "\n  Type: " + (dir ? "directory" : "regular file")
+                    + "\n  Size: " + content.length() + " bytes\n  Lines: " + (content.isEmpty() ? 0 : content.split("\n", -1).length)
+                    + "\n  Access: (0644/-rw-r--r--)  Uid: (0/root)  Gid: (0/root)\n";
+        }
+        return "stat: " + p + ": No such file or directory\n";
+    }
+
+    // ---------------------------------------------------------------- 解析器
+
+    public static int[] parseCoord(String coord){
+        if(coord == null) return null;
+        String[] xy = coord.split(",");
+        if(xy.length != 2) return null;
+        try{
+            return new int[]{Integer.parseInt(xy[0].trim()), Integer.parseInt(xy[1].trim())};
+        }catch(Throwable t){
+            return null;
+        }
+    }
+
+    public static Building buildingAt(int x, int y){
+        return Vars.world.build(x, y);
+    }
+
+    public static Building building(String path){
+        String p = normalize(path);
+        if(!p.startsWith("/dev/buildings/") && !p.startsWith("/dev/logic/")) return null;
+        String rest = p.startsWith("/dev/buildings/") ? p.substring("/dev/buildings/".length()) : p.substring("/dev/logic/".length());
+        if(rest.startsWith("by-type") || rest.startsWith("by-team")) return null;
+        String coord = rest.split("/")[0];
+        int[] xy = parseCoord(coord);
+        return xy == null ? null : buildingAt(xy[0], xy[1]);
+    }
+
+    public static Unit unit(String path){
+        String p = normalize(path);
+        if(!p.startsWith("/dev/units/")) return null;
+        String[] parts = p.substring("/dev/units/".length()).split("/");
+        return TriTermProc.findUnit(parseInt(parts[0]));
+    }
+
+    public static Seq<Building> allBuildings(){
+        Seq<Building> out = new Seq<>();
+        Groups.build.each(out::add);
+        // 菜单/预览世界里 Groups.build 可能为空，但地图格上已有方块；补扫一遍避免 /dev/buildings 与 /world 不一致。
+        if(out.isEmpty() && Vars.world != null){
+            for(int y = 0; y < Vars.world.height(); y++){
+                for(int x = 0; x < Vars.world.width(); x++){
+                    Tile t = Vars.world.tile(x, y);
+                    if(t != null && t.build != null && !out.contains(t.build, true)) out.add(t.build);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** 按范围取方块；key 规则见 {@link TriTermAcl}。 */
+    public static Seq<Building> buildingsIn(String scope, String key){
+        Seq<Building> out = new Seq<>();
+        if("all".equals(scope)){
+            return allBuildings();
+        }
+        String[] pair = key.split("\\|", 2);
+        for(Building b : allBuildings()){
+            if("type".equals(scope) && b.block.name.equalsIgnoreCase(pair[0])) out.add(b);
+            else if("team".equals(scope) && b.team.name.equalsIgnoreCase(pair[0])) out.add(b);
+            else if("type-team".equals(scope) && pair.length == 2
+                    && b.block.name.equalsIgnoreCase(pair[0]) && b.team.name.equalsIgnoreCase(pair[1])) out.add(b);
+        }
+        return out;
+    }
+
+    public static String pos(Building b){
+        return b.tile.x + "," + b.tile.y;
+    }
+
+    private static boolean buildingFile(String p){
+        Building b = building(p);
+        if(b == null) return false;
+        String[] parts = p.substring("/dev/buildings/".length()).split("/");
+        if(parts.length == 1) return true;
+        String leaf = parts[1];
+        if(parts.length == 2){
+            if("power".equals(leaf)) return true;
+            if("items".equals(leaf) || "liquids".equals(leaf)) return false;
+            return TriTermProperty.list(b).contains(leaf) && !"items".equals(leaf) && !"liquids".equals(leaf);
+        }
+        if("items".equals(leaf)) return Vars.content.item(parts[2]) != null;
+        if("liquids".equals(leaf)) return Vars.content.liquid(parts[2]) != null;
+        if("power".equals(leaf)) return parts.length == 3 && "status".equals(parts[2]);
+        return false;
+    }
+
+    private static boolean unitFile(String p){
+        Unit u = unit(p);
+        if(u == null) return false;
+        String[] parts = p.substring("/dev/units/".length()).split("/");
+        return parts.length == 2 && TriTermProperty.list(u).contains(parts[1]);
+    }
+
+    private static boolean worldFile(String p){
+        String[] parts = p.substring("/world/".length()).split("/");
+        if(parts.length == 1){
+            int[] xy = parseCoord(parts[0]);
+            return xy != null && tile(xy[0], xy[1]) != null;
+        }
+        if(parts.length == 2){
+            int[] xy = parseCoord(parts[0]);
+            return xy != null && tile(xy[0], xy[1]) != null && TriTermProperty.list(tile(xy[0], xy[1])).contains(parts[1]);
+        }
+        return false;
+    }
+
+    private static Object contentTarget(String p){
+        String[] parts = p.substring("/content/".length()).split("/");
+        if(parts.length < 2) return null;
+        if("blocks".equals(parts[0])) return Vars.content.block(parts[1]);
+        if("items".equals(parts[0])) return Vars.content.item(parts[1]);
+        if("units".equals(parts[0])) return Vars.content.unit(parts[1]);
+        if("liquids".equals(parts[0])) return Vars.content.liquid(parts[1]);
+        return null;
+    }
+
+    private static boolean contentFile(String p){
+        Object target = contentTarget(p);
+        if(target == null) return false;
+        String[] parts = p.substring("/content/".length()).split("/");
+        return parts.length == 2 || (parts.length == 3 && TriTermProperty.list(target).contains(parts[2]));
+    }
+
+    private static boolean uiExists(String p){
+        String path = normalize(p);
+        if(path.endsWith("/cells")) return TriTermUiTree.isDir(path);
+        if(path.contains("/cells/")){
+            Element owner = TriTermUiTree.resolve(path.substring(0, path.indexOf("/cells/")));
+            if(owner instanceof Table){
+                String[] rc = path.substring(path.indexOf("/cells/") + 7).split(",");
+                return rc.length == 2 && TriTermUiTree.cellAt((Table)owner, parseInt(rc[0]), parseInt(rc[1])) != null;
+            }
+            return false;
+        }
+        return TriTermUiTree.resolve(path) != null;
+    }
+
+    // ---------------------------------------------------------------- 旧兼容/规则
+
+    public static void log(String line){
+        termLog.append(line).append('\n');
+        if(termLog.length() > 200_000){
+            termLog.delete(0, termLog.length() - 150_000);
+        }
+    }
+
+    public static String termLog(){
+        return termLog.toString();
+    }
+
+    public static int parseInt(String s){
+        try{
+            return Integer.parseInt(s.trim());
+        }catch(Exception e){
+            return 0;
+        }
+    }
+
+    public static float parseFloat(String s){
+        try{
+            return Float.parseFloat(s.trim());
+        }catch(Exception e){
+            return 0f;
+        }
+    }
+
+    public static String ruleGet(String key){
+        Rules r = Vars.state.rules;
+        switch(key){
+            case "waves": return String.valueOf(r.waves);
+            case "waveTimer": return String.valueOf(r.waveTimer);
+            case "waveSpacing": return fmt(r.waveSpacing);
+            case "initialWaveSpacing": return fmt(r.initialWaveSpacing);
+            case "unitCap": return String.valueOf(r.unitCap);
+            case "infiniteResources": return String.valueOf(r.infiniteResources);
+            case "buildSpeedMultiplier": return fmt(r.buildSpeedMultiplier);
+            case "unitBuildSpeedMultiplier": return fmt(r.unitBuildSpeedMultiplier);
+            case "unitDamageMultiplier": return fmt(r.unitDamageMultiplier);
+            case "unitHealthMultiplier": return fmt(r.unitHealthMultiplier);
+            case "unitCostMultiplier": return fmt(r.unitCostMultiplier);
+            case "solarMultiplier": return fmt(r.solarMultiplier);
+            case "blockHealthMultiplier": return fmt(r.blockHealthMultiplier);
+            case "blockDamageMultiplier": return fmt(r.blockDamageMultiplier);
+            case "reactorExplosions": return String.valueOf(r.reactorExplosions);
+            case "canGameOver": return String.valueOf(r.canGameOver);
+            case "fog": return String.valueOf(r.fog);
+            case "lighting": return String.valueOf(r.lighting);
+            default: return "unknown key: " + key;
+        }
+    }
+
+    public static String ruleSet(String key, String value){
+        Rules r = Vars.state.rules;
+        try{
+            switch(key){
+                case "waves": r.waves = bool(value); break;
+                case "waveTimer": r.waveTimer = bool(value); break;
+                case "waveSpacing": r.waveSpacing = parseFloat(value) * 60f; break;
+                case "initialWaveSpacing": r.initialWaveSpacing = parseFloat(value) * 60f; break;
+                case "unitCap": r.unitCap = parseInt(value); break;
+                case "infiniteResources": r.infiniteResources = bool(value); break;
+                case "buildSpeedMultiplier": r.buildSpeedMultiplier = parseFloat(value); break;
+                case "unitBuildSpeedMultiplier": r.unitBuildSpeedMultiplier = parseFloat(value); break;
+                case "unitDamageMultiplier": r.unitDamageMultiplier = parseFloat(value); break;
+                case "unitHealthMultiplier": r.unitHealthMultiplier = parseFloat(value); break;
+                case "unitCostMultiplier": r.unitCostMultiplier = parseFloat(value); break;
+                case "solarMultiplier": r.solarMultiplier = parseFloat(value); break;
+                case "blockHealthMultiplier": r.blockHealthMultiplier = parseFloat(value); break;
+                case "blockDamageMultiplier": r.blockDamageMultiplier = parseFloat(value); break;
+                case "reactorExplosions": r.reactorExplosions = bool(value); break;
+                case "canGameOver": r.canGameOver = bool(value); break;
+                case "fog": r.fog = bool(value); break;
+                case "lighting": r.lighting = bool(value); break;
+                default: return "sysctl: unknown key: " + key;
+            }
+            return null;
+        }catch(Exception e){
+            return "sysctl: invalid value: " + value;
+        }
+    }
+
+    public static Team teamByName(String name){
+        return TriTermOwner.teamByName(name);
+    }
+
+    public static boolean bool(String s){
+        return s != null && (s.equals("1") || s.equalsIgnoreCase("true") || s.equalsIgnoreCase("on") || s.equalsIgnoreCase("yes"));
+    }
+
+    private static String fmt(float f){
+        return String.format(Locale.ROOT, "%.3f", f);
+    }
+
+    public static boolean isFloor(String name){
+        return Vars.content.block(name) instanceof Floor;
+    }
+
+    public static Tile tile(int x, int y){
+        return Vars.world.tile(x, y);
+    }
+
+    public static boolean inside(int x, int y){
+        return x >= 0 && y >= 0 && x < Vars.world.width() && y < Vars.world.height();
+    }
+
+    public static Fi modFile(String path){
+        return Core.files.local(path);
+    }
+}
