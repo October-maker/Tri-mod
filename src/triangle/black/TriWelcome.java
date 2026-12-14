@@ -328,7 +328,7 @@ public class TriWelcome{
         buttons.row();
 
         // 第二行：三个按钮同一行（均带图标：GitHub 主页 / GitHub Wiki 用原版 GitHub 图标）
-        float rowGap = 10f; // 同一行按钮之间的水平间距
+        float rowGap = 10f;   // 同一行按钮之间的水平间距
         TextButton github = iconButton(Core.bundle.get("tri.github.button"), Icon.github, 28f);
         github.clicked(() -> openUrl(repoUrl()));
         buttons.add(github).size(btnW, btnH).padRight(rowGap);
@@ -345,7 +345,7 @@ public class TriWelcome{
         // 第三行：“行”（关闭欢迎界面）单独一行，跨满整行居中
         TextButton close = new TextButton(get, Styles.defaultt);
         close.clicked(intro::remove);
-        buttons.add(close).colspan(3).center().size(btnW, btnH);
+        buttons.add(close).colspan(3).center().size(btnW, btnH).padTop(6f);
 
         // 先按内容布局（pack），再手动定位：水平居中于屏幕；垂直以最后一行（“行”按钮）中心对齐 btnCy
         buttons.pack();
