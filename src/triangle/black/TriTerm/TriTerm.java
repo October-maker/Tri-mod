@@ -16,8 +16,8 @@ import mindustry.game.EventType.WorldLoadEvent;
  *
  * <p>Linux 风格的自动登录终端：调试模式登录 {@code TriSelf}（root），
  * 默认模式登录玩家多人名称（未设置时为 {@code someone}）。两种模式都没有密码或登录提示。
- * 终端开关是原生 KeyBind（默认 F7），在「设置 → 控制」中修改；三角设置页另有
- * “修饰键 + 触发键”热键（默认 Ctrl+Alt，终端备份键 F8）。Ctrl+Alt+左键由输入处理器抢先消费，
+ * 终端开关是原生 KeyBind（默认 F7，备份 Ctrl+Alt+F8），在「设置 → 控制」的 TriTerm 分组里改键；
+ * {@code @} 抓取也是原生绑定（默认 Ctrl+Alt+鼠标左键）。Ctrl+Alt+左键由输入处理器抢先消费，
  * 把光标下的方块、单位、地块或 UI 存为 {@code @} 引用，原生游戏收不到这次点击。
  * 终端在游戏内外都可打开，写操作仍只在调试模式 + root 下允许。
  */
@@ -39,8 +39,11 @@ public class TriTerm{
         // v1.2.1：移除旧版可关闭自动登录 / root 密码设置，终端始终自动登录。
         Core.settings.remove("tri.term.autoLogin");
         Core.settings.remove("tri.term.password");
-        // 终端快捷键迁到原生 KeyBind；旧三角设置页的字符串键不再使用。
+        // v1.3：热键全部改为原生 KeyBind，旧版字符串热键设置键一律弃用并清除。
         Core.settings.remove("tri.term.hotkey");
+        Core.settings.remove("tri.term.hotkeyModifier");
+        Core.settings.remove("tri.term.hotkeyRef");
+        Core.settings.remove("tri.term.hotkeyOpen");
         TriTermKeybinds.init();
         TriTermRef.registerInput();
         Events.run(Trigger.update, TriTerm::update);
@@ -68,8 +71,10 @@ public class TriTerm{
                 // 无键鼠自检：跑一遍核心命令，确认解析/调度/虚拟文件系统可用
                 TriTermSession test = new TriTermSession();
                 test.setUser(TriTermSession.ROOT_USER);
-                arc.util.Log.info("[TriTermTest] hotkeys modifier=@ ref=@ open=@ inputRegistered=@",
-                    TriTermHotkeys.modifierRaw(), TriTermHotkeys.refRaw(), TriTermHotkeys.openRaw(),
+                arc.util.Log.info("[TriTermTest] binds @ | @ | @ | inputRegistered=@",
+                    TriTermKeybinds.describe(TriTermKeybinds.toggle),
+                    TriTermKeybinds.describe(TriTermKeybinds.pick),
+                    TriTermKeybinds.describe(TriTermKeybinds.backup),
                     TriTermRef.inputRegistered());
                 // 自检地图：在菜单背景上放一个传送带，验证 /dev/buildings 的属性读写与 ACL。
                 String coord = placeTestBuilding();
@@ -129,6 +134,7 @@ public class TriTerm{
                     Vars.content.getByName(mindustry.ctype.ContentType.block, "三角三边技术-base"),
                     Vars.content.getByName(mindustry.ctype.ContentType.item, "三角三边技术-投影基质"),
                     Vars.content.getByName(mindustry.ctype.ContentType.unit, "三角三边技术-effectors"));
+                runVfsSelfTest(path, uiTable);
                 ensureWindow();
                 window.show();
                 arc.util.Log.info("[TriTermTest] window user=@ root=@ visible=@ parentIsSceneRoot=@",
@@ -145,8 +151,149 @@ public class TriTerm{
                 }catch(Throwable t){
                     arc.util.Log.err("[TriTermTest] settings tri failed", t);
                 }
+                if(Vars.ui.controls != null){
+                    arc.util.Log.info("[TriTermTest] keybinds total=@ | @ | @",
+                        arc.input.KeyBind.all.size,
+                        TriTermKeybinds.describe(TriTermKeybinds.pick),
+                        TriTermKeybinds.describe(TriTermKeybinds.backup));
+                    window.hide();
+                    Vars.ui.controls.show();
+                    arc.util.Time.run(60f, () -> {
+                        // 自检：在控制页搜索框键入 TriTerm，只留下 TriTerm 分组的三行按键绑定再截图。
+                        // 该搜索框只监听键入事件，所以走场景的 keyTyped 而不是 setText。
+                        arc.scene.ui.TextField search = findSearchField(Vars.ui.controls);
+                        if(search != null && Core.scene != null){
+                            search.setText("");
+                            Core.scene.setKeyboardFocus(search);
+                            for(char c : "TriTerm".toCharArray()){
+                                Core.scene.keyTyped(c);
+                            }
+                            arc.scene.Element widget = findScrollWidget(Vars.ui.controls);
+                            arc.util.Log.info("[TriTermTest] controls search rows=@",
+                                widget instanceof arc.scene.Group ? ((arc.scene.Group)widget).getChildren().size : -1);
+                        }
+                        arc.util.Time.run(60f, () -> {
+                            arc.util.ScreenUtils.saveScreenshot(new arc.files.Fi(
+                                "C:/Users/Day19/AppData/Local/Doubao/User Data/Default/.doubao/agent_mode/workspace/.sessions/38459939519947778/agents/m_0cwr38WKvtc/binds-test.png"));
+                            arc.util.Log.info("[TriTermTest] binds screenshot saved");
+                        });
+                    });
+                }
             });
         }
+    }
+
+    /** v1.3 自检：双桶结构、ls 取值、MRF 层后缀、/worlds 活化。 */
+    private static void runVfsSelfTest(String buildingPath, String uiTable){
+        try{
+            TriTermSession s = new TriTermSession();
+            s.setUser(TriTermSession.ROOT_USER);
+            arc.util.Log.info("[VfsTest] menu=@ world=@x@", Vars.state.isMenu(),
+                Vars.world == null ? -1 : Vars.world.width(), Vars.world == null ? -1 : Vars.world.height());
+
+            execVfs(s, "ls " + buildingPath);
+            execVfs(s, "ls " + buildingPath + "/self");
+            execVfs(s, "ls -la " + buildingPath + "/self");
+            execVfs(s, "ls " + buildingPath + "/other");
+            execVfs(s, "ls -la " + buildingPath + "/other");
+            execVfs(s, "cat " + buildingPath + "/self/health");
+            execVfs(s, "cat " + buildingPath + "/other/power");
+
+            execVfs(s, "ls " + uiTable);
+            execVfs(s, "ls " + uiTable + "/self");
+            execVfs(s, "ls -la " + uiTable + "/self");
+            execVfs(s, "ls " + uiTable + "/other");
+            execVfs(s, "cat " + uiTable + "/self/rows");
+
+            String mrf = placeStackedMrf();
+            arc.util.Log.info("[VfsTest] mrf=@", mrf);
+            if(!mrf.equals("none")){
+                execVfs(s, "ls -la /dev/buildings/" + mrf + "/self");
+                execVfs(s, "cat /dev/buildings/" + mrf + "/self/layers");
+            }
+
+            execVfs(s, "ls /worlds");
+            execVfs(s, "ls /mnt");
+            execVfs(s, "cat " + buildingPath + "/health");
+            Seq<String> saves = TriTermWorlds.saveNames();
+            arc.util.Log.info("[VfsTest] saves=@", saves);
+            if(saves.size > 0){
+                String save = saves.first();
+                execVfs(s, "ls /worlds/" + save);
+                execVfs(s, "cat /worlds/" + save + "/wave");
+                execVfs(s, "cat /worlds/" + save + "/size");
+                execVfs(s, "yes");
+                execVfs(s, "ls -la /mnt/buildings");
+                if(saves.size > 1){
+                    String save2 = saves.get(1);
+                    execVfs(s, "ls /worlds/" + save2 + "/buildings");
+                    execVfs(s, "yes");
+                    execVfs(s, "yes");
+                    execVfs(s, "cat /worlds/" + save2 + "/size");
+                }
+                execVfs(s, "umount /mnt");
+                execVfs(s, "cat /worlds/" + save + "/size");
+            }
+        }catch(Throwable t){
+            arc.util.Log.err("[VfsTest] failed", t);
+        }
+    }
+
+    private static void execVfs(TriTermSession session, String cmd){
+        TriTermDispatch.Result r = TriTermDispatch.exec(session, cmd);
+        String out = r.output == null ? "" : r.output.replace("\n", " | ");
+        if(out.length() > 260) out = out.substring(0, 260) + "...";
+        arc.util.Log.info("[VfsTest] @ -> @ : @", cmd, r.code, out);
+    }
+
+    /** 自检用：放一个 MRF 堆叠体，返回坐标；找不到方块返回 none。 */
+    private static String placeStackedMrf(){
+        try{
+            mindustry.world.Block pick = null;
+            for(mindustry.world.Block b : Vars.content.blocks()){
+                if(b instanceof triangle.black.MRFactory.StackedMultiRecipeFactory){
+                    pick = b;
+                    break;
+                }
+            }
+            if(pick == null) return "none";
+            for(int y = Vars.world.height() - 1; y >= 0; y--){
+                for(int x = Vars.world.width() - 1; x >= 0; x--){
+                    mindustry.world.Tile t = Vars.world.tile(x, y);
+                    if(t != null && t.block() != null && t.block().isAir()){
+                        t.setBlock(pick, mindustry.game.Team.sharded, 0);
+                        return x + "," + y;
+                    }
+                }
+            }
+        }catch(Throwable t){
+            arc.util.Log.err("[VfsTest] place mrf failed", t);
+        }
+        return "none";
+    }
+
+    /** 自检用：在界面树里找第一个输入框（控制页的搜索框）。 */
+    private static arc.scene.ui.TextField findSearchField(arc.scene.Element root){
+        if(root instanceof arc.scene.ui.TextField) return (arc.scene.ui.TextField)root;
+        if(root instanceof arc.scene.Group){
+            for(arc.scene.Element child : ((arc.scene.Group)root).getChildren()){
+                arc.scene.ui.TextField found = findSearchField(child);
+                if(found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    /** 自检用：找控制页滚动区里承载键位行的表。 */
+    private static arc.scene.Element findScrollWidget(arc.scene.Element root){
+        if(root instanceof arc.scene.ui.ScrollPane) return ((arc.scene.ui.ScrollPane)root).getWidget();
+        if(root instanceof arc.scene.Group){
+            for(arc.scene.Element child : ((arc.scene.Group)root).getChildren()){
+                arc.scene.Element found = findScrollWidget(child);
+                if(found != null) return found;
+            }
+        }
+        return null;
     }
 
     /** 自检用：在菜单/测试世界里找一块空地放传送带，返回 "x,y"；失败返回 none。 */
@@ -203,14 +350,15 @@ public class TriTerm{
         String clicked = TriTermRef.consumePending();
         if(clicked != null) notifyPick(clicked);
 
-        // 键盘形式的 @ 抓取键（备份，默认留空；鼠标左键仍由处理器负责）。
-        if(TriTermHotkeys.refTap()){
+        // 同一个绑定改成键盘键时走这里；鼠标键已由输入处理器处理，避免重复抓取。
+        if(clicked == null && !TriTermKeybinds.isMouse(TriTermKeybinds.pick)
+            && Core.scene != null && !Core.scene.hasKeyboard() && TriTermKeybinds.tapped(TriTermKeybinds.pick)){
             String picked = TriTermRef.captureCursor();
             if(picked != null) notifyPick(picked);
         }
 
-        // 原生 KeyBind（默认 F7）与三角设置页热键（默认 Ctrl+Alt+F8）并存。
-        if((Core.input.keyTap(TriTermKeybinds.toggle) || TriTermHotkeys.openTap())
+        // 两条原生 KeyBind 都能开关终端：默认 F7 与 Ctrl+Alt+F8。
+        if((TriTermKeybinds.tapped(TriTermKeybinds.toggle) || TriTermKeybinds.tapped(TriTermKeybinds.backup))
             && (window == null || !window.inputFocused())){
             ensureWindow();
             window.toggle();

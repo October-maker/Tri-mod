@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>TriTerm v1.2 命令对照表</title>
+<title>TriTerm v1.3 命令对照表</title>
 <style>
   :root{
     --bg:#0b0e14; --panel:#11161f; --line:#263041;
@@ -59,12 +59,12 @@
 <div class="wrap">
   <header>
     <div>
-      <h1>TriTerm <span>v1.2 命令对照表</span></h1>
-      <div class="sub">Linux 原生语义 × Mindustry 游戏内实际作用 · 28 条（含 chmod 扩展与 @ 引用）</div>
+      <h1>TriTerm <span>v1.3 命令对照表</span></h1>
+      <div class="sub">Linux 原生语义 × Mindustry 游戏内实际作用 · 32 条（含 chmod 扩展、@ 引用与 mount）</div>
     </div>
     <div class="meta">
       <div>Triangle v0.2.2.7 / Mindustry 160.8</div>
-      <div>终端 <b>F7</b> · 控制页；热键 <b>Ctrl+Alt+F8</b> · 三角页</div>
+      <div>终端 <b>F7</b> + <b>Ctrl+Alt+F8</b> · 控制页 TriTerm 组</div>
       <div>引用 <b>Ctrl+Alt+左键</b>（点击已拦截） · 调试 root：<b>TriSelf</b></div>
     </div>
   </header>
@@ -76,12 +76,12 @@
   </div>
 
   <table>
-    <thead><tr><th>命令</th><th>原生 Linux 效果</th><th>TriTerm v1.2 中的含义 / 操作对象</th><th>读写</th></tr></thead>
+    <thead><tr><th>命令</th><th>原生 Linux 效果</th><th>TriTerm v1.3 中的含义 / 操作对象</th><th>读写</th></tr></thead>
     <tbody>
-      <tr><td class="cmd">ls [-l]</td><td class="linux">列目录；-l 显示类型、权限、大小。</td><td class="game">列 VFS；<em>/ui</em> 列完整 Scene 树，<em>/ui/&lt;n&gt;</em> 列子节点与 cells；-l 描述控件类型、rows/cols/cells。</td><td class="rw"><span class="pill r">读</span></td></tr>
+      <tr><td class="cmd">ls [-l] [-a]</td><td class="linux">列目录；-l 长格式，-a 显示以点开头的隐藏项。</td><td class="game">列 VFS，短选项可组合（<em>-la</em>/<em>-al</em>）；实例目录只列 <em>self</em> 与 <em>other</em> 两个桶；<em>-l</em> 标类型；<em>-la</em> 在行末追加实时值（超过 72 字符截断）；<em>/ui</em> 列完整 Scene 树。</td><td class="rw"><span class="pill r">读</span></td></tr>
       <tr><td class="cmd">cd</td><td class="linux">切换当前工作目录。</td><td class="game">切换终端 VFS 路径，影响相对路径与提示符；cd 回家目录。</td><td class="rw"><span class="pill n">—</span></td></tr>
       <tr><td class="cmd">pwd</td><td class="linux">打印绝对路径。</td><td class="game">打印当前 VFS 路径，例如 /dev、/home/someone。</td><td class="rw"><span class="pill r">读</span></td></tr>
-      <tr><td class="cmd">cat</td><td class="linux">输出文件内容。</td><td class="game">读 VFS 文件；建筑/单位/地块/内容/UI 属性读取，含 <em>/ui/.../cells/&lt;r&gt;,&lt;c&gt;</em>。</td><td class="rw"><span class="pill r">读</span></td></tr>
+      <tr><td class="cmd">cat</td><td class="linux">输出文件内容。</td><td class="game">读 VFS 文件；实例属性走 <em>self</em>（血量、队伍、能力…）与 <em>other</em>（物品、电力、buff…）；MRF 每层用 <em>progress-1</em>、<em>progress-2</em> 后缀；含 <em>/ui/.../self/cells/&lt;r&gt;,&lt;c&gt;</em>。</td><td class="rw"><span class="pill r">读</span></td></tr>
       <tr><td class="cmd">stat</td><td class="linux">显示文件/实体元数据。</td><td class="game">文件字节/行数/ACL 三段；实体血量、队伍、坐标、类型。</td><td class="rw"><span class="pill r">读</span></td></tr>
       <tr><td class="cmd">@ [-p|-c|PATH]</td><td class="linux">无对应 Linux 命令（TriTerm 扩展）。</td><td class="game"><em>当前引用</em>：Ctrl+Alt+左键抓取方块/单位/地块/UI，点击由输入处理器抢先消费，不再下发给原生 InputHandler/Scene；游戏内优先可交互控件或 Label/Image 等叶子控件，点在全屏容器上回退世界；@ 等价于引用路径，@/子路径 继续寻址；@ -p 只打印路径，@ -c 清除。</td><td class="rw"><span class="pill n">—</span></td></tr>
       <tr><td class="cmd">find</td><td class="linux">按名称/属性递归查找。</td><td class="game">-name/-group/-type {b,u,t,d,f}；<em>find /world -type b</em> 列建筑，<em>find /ui -name '*Button*'</em> 搜界面。</td><td class="rw"><span class="pill r">读</span></td></tr>
@@ -90,7 +90,7 @@
       <tr><td class="cmd">ps</td><td class="linux">列出进程与 PID。</td><td class="game">列出单位与建筑：pid、队伍、类型、血量、坐标。</td><td class="rw"><span class="pill r">读</span></td></tr>
       <tr><td class="cmd">pgrep [-f]</td><td class="linux">按进程名找 PID。</td><td class="game">按单位类型或方块名匹配 pid；-f 全匹配。</td><td class="rw"><span class="pill r">读</span></td></tr>
       <tr><td class="cmd">kill [-TERM|-KILL|-STOP|-CONT]</td><td class="linux">向进程发送信号。</td><td class="game">-TERM 默认；-KILL/-9 摧毁单位或建筑；-STOP 停用建筑；-CONT 恢复。</td><td class="rw"><span class="pill w">写</span></td></tr>
-      <tr><td class="cmd">uname [-a]</td><td class="linux">内核、主机、架构信息。</td><td class="game">Tri Linux tri 1.2.0 … Mindustry 160.8；-a 附 Java 与架构。</td><td class="rw"><span class="pill r">读</span></td></tr>
+      <tr><td class="cmd">uname [-a]</td><td class="linux">内核、主机、架构信息。</td><td class="game">Tri Linux tri 1.3.0 … Mindustry 160.8；-a 附 Java 与架构。</td><td class="rw"><span class="pill r">读</span></td></tr>
       <tr><td class="cmd">uptime</td><td class="linux">运行时长、登录数、负载。</td><td class="game">游戏 tick 折算运行时长，附当前波次与下一波倒计时。</td><td class="rw"><span class="pill r">读</span></td></tr>
       <tr><td class="cmd">id</td><td class="linux">显示 uid、gid、组。</td><td class="game">root：uid=0(TriSelf) gid=0(root)；普通：uid=1000(名称) gid=1000(users)，附当前队伍。</td><td class="rw"><span class="pill r">读</span></td></tr>
       <tr><td class="cmd">env [KEY=VAL]</td><td class="linux">显示或设置环境变量。</td><td class="game">终端变量与 GAME_WAVE/GAME_MAP；可改会话变量。</td><td class="rw"><span class="pill n">读/写</span></td></tr>
@@ -102,7 +102,11 @@
       <tr><td class="cmd">chown [-R] user:team</td><td class="linux">修改所有者/所属组。</td><td class="game">改 Building.lastAccessed 与 team；唯一会换队伍的入口；:team 只换队伍。</td><td class="rw"><span class="pill w">写</span></td></tr>
       <tr><td class="cmd">setfacl [-R] [-d] -m</td><td class="linux">设置扩展 ACL。</td><td class="game">精确授权命名用户/组；-d 只影响之后放置的方块，-R 只影响现存。</td><td class="rw"><span class="pill w">写</span></td></tr>
       <tr><td class="cmd">getfacl [-R]</td><td class="linux">查看 ACL。</td><td class="game">输出 user::、group::、other:: 与命名项。</td><td class="rw"><span class="pill r">读</span></td></tr>
-      <tr><td class="cmd">help</td><td class="linux">查看 shell 帮助。</td><td class="game">列出 TriTerm 命令分组与提示。</td><td class="rw"><span class="pill r">读</span></td></tr>
+      <tr><td class="cmd">cat /worlds/&lt;名&gt;/...</td><td class="linux">读挂载点里的文件。</td><td class="game">直读存档实例/尺寸：首次会提示 <em>yes</em>，确认后活化、挂到 <em>/mnt</em> 并<em>自动重跑原命令</em>；<em>/mnt</em> 被别的存档占用时先问是否替换（再一次 yes 才解析）。</td><td class="rw"><span class="pill r">读</span></td></tr>
+<tr><td class="cmd">mount &lt;存档&gt;</td><td class="linux">挂载文件系统。</td><td class="game">手动挂载：<em>mount /worlds/3</em>；首次要 <em>yes</em>，主菜单与游戏内都可；不带参数列当前挂载。</td><td class="rw"><span class="pill w">写</span></td></tr>
+<tr><td class="cmd">umount /mnt</td><td class="linux">卸载文件系统。</td><td class="game">清空 <em>/mnt</em>；已活化存档留在内存，再次 mount 免确认。挂载后读 <em>/mnt/buildings</em>、<em>/mnt/size</em>。</td><td class="rw"><span class="pill w">写</span></td></tr>
+<tr><td class="cmd">echo &gt; /mnt/...</td><td class="linux">只读挂载点写入报错。</td><td class="game">返回 <em>Read-only file system</em>；<em>/worlds</em> 与 <em>/mnt</em> 都只能读。</td><td class="rw"><span class="pill n">—</span></td></tr>
+<tr><td class="cmd">help</td><td class="linux">查看 shell 帮助。</td><td class="game">列出 TriTerm 命令分组与提示。</td><td class="rw"><span class="pill r">读</span></td></tr>
       <tr><td class="cmd">clear</td><td class="linux">清屏。</td><td class="game">清空终端输出缓冲；审计日志保留。</td><td class="rw"><span class="pill n">—</span></td></tr>
       <tr><td class="cmd">history</td><td class="linux">显示命令历史。</td><td class="game">显示本次 TriTerm 会话的命令历史。</td><td class="rw"><span class="pill r">读</span></td></tr>
       <tr><td class="cmd">exit</td><td class="linux">退出 shell/登录会话。</td><td class="game">关闭终端窗口；无登录提示，再次打开时按当前模式自动登录。</td><td class="rw"><span class="pill n">—</span></td></tr>
@@ -114,7 +118,7 @@
   </div>
 
   <footer>
-    <span>TriTerm v1.2 · Triangle-mod · Scene 顶层悬浮终端</span>
+    <span>TriTerm v1.3 · Triangle-mod · Scene 顶层悬浮终端</span>
     <span>旧语义弃用表与原生 API 映射表见 docs/TriTerm.md</span>
   </footer>
 </div>

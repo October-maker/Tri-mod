@@ -37,7 +37,7 @@ public class CoreSysCommands{
 
     private static int uname(TriTermSession s, Seq<String> args, String stdin, StringBuilder out){
         boolean all = args.contains("-a", false);
-        String base = "Tri Linux tri 1.2.0 #1 SMP Mindustry 160.8 " + System.getProperty("os.arch");
+        String base = "Tri Linux tri 1.3.0 #1 SMP Mindustry 160.8 " + System.getProperty("os.arch");
         out.append(all ? base + " Java " + System.getProperty("java.version") : "Tri Linux").append('\n');
         return 0;
     }

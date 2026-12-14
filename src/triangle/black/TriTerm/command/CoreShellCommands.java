@@ -18,16 +18,20 @@ public class CoreShellCommands{
     }
 
     private static int help(TriTermSession s, Seq<String> args, String stdin, StringBuilder out){
-        out.append("TriTerm v1.2 — ").append(s.user).append("@tri (")
+        out.append("TriTerm v1.3 — ").append(s.user).append("@tri (")
             .append(s.isRoot() ? "uid 0, root" : "普通用户").append(")\n\n");
-        out.append("文件/世界: ls [-l] cd pwd cat stat find [-name|-group|-type] grep echo\n");
+        out.append("文件/世界: ls [-l|-la] cd pwd cat stat find [-name|-group|-type] grep echo\n");
+        out.append("挂载:     mount /worlds/<名>（活化并挂到 /mnt）  umount /mnt   ls /mnt\n");
         out.append("实体:     ps pgrep kill [-TERM|-KILL|-STOP|-CONT]\n");
         out.append("系统:     uname uptime id env sysctl systemctl journalctl\n");
         out.append("权限:     chmod [-R] [ugoa][+-=][rwx] | u:user/g:grp+rwx  chown [-R] user:team\n");
         out.append("ACL:      setfacl [-R] [-d] -m u:name:rwx,g:name:rwx,o::rwx  getfacl [-R] [-d]\n");
-        out.append("UI:       ls /ui  cat /ui/...  ls /ui/0/cells\n");
+        out.append("实例:     方块/单位/UI 都是 self（己）与 other（非己）两个目录；\n");
+        out.append("          同型多值用 -1 -2 后缀（MRF 堆叠体第 n 层 = progress-n）。\n");
+        out.append("UI:       ls /ui/scene  ls /ui/0/other  cat /ui/0/self/rows  ls /ui/0/self/cells\n");
+        out.append("存档:     ls /worlds  读 /worlds/<名>/buildings 会提示 yes 活化（也可 mount 到 /mnt）\n");
         out.append("引用:     @ [-p|-c|path]  Ctrl+Alt+左键选择（点击被拦截）；@/子路径 可拼到任意命令\n");
-        out.append("终端:     F7（控制页）/ Ctrl+Alt+F8（三角页热键，可改）\n");
+        out.append("终端:     F7 / Ctrl+Alt+F8（设置→控制页可改热键）\n");
         out.append("Shell:    help clear history exit（关闭窗口）\n\n");
         out.append("root 绕过 ACL；普通用户不可 sudo/su。高风险写入会要求输入 yes。\n");
         out.append("路径映射见 docs/TriTerm.md。\n");

@@ -14,6 +14,7 @@ import triangle.black.TriTerm.TriTermFs;
 import triangle.black.TriTerm.TriTermRef;
 import triangle.black.TriTerm.TriTermSession;
 import triangle.black.TriTerm.TriTermUiTree;
+import triangle.black.TriTerm.TriTermWorlds;
 
 /** 文件与世界类命令：ls / cd / pwd / cat / stat / find / grep / echo。 */
 public class CoreFsCommands{
@@ -29,29 +30,46 @@ public class CoreFsCommands{
         TriTermDispatch.register("find", CoreFsCommands::find);
         TriTermDispatch.register("grep", CoreFsCommands::grep);
         TriTermDispatch.register("echo", CoreFsCommands::echo);
+        TriTermDispatch.register("mount", CoreFsCommands::mount);
+        TriTermDispatch.register("umount", CoreFsCommands::umount);
         TriTermDispatch.register("@", CoreFsCommands::reference);
     }
 
     private static int ls(TriTermSession s, Seq<String> args, String stdin, StringBuilder out){
         boolean longFormat = false;
+        boolean values = false;
         String path = null;
         for(String a : args){
-            if(a.equals("-l") || a.equals("-la") || a.equals("-al") || a.equals("-ll")) longFormat = true;
-            else if(!a.startsWith("-")) path = a;
+            if(a.startsWith("-") && a.length() > 1){
+                for(int i = 1; i < a.length(); i++){
+                    char c = a.charAt(i);
+                    if(c == 'l' || c == 'L') longFormat = true;
+                    else if(c == 'a' || c == 'A') values = true;
+                }
+            }else if(!a.startsWith("-")){
+                path = a;
+            }
         }
         path = TriTermFs.resolve(s, path == null ? "." : path);
+
+        String gate = TriTermWorlds.gate(path);
+        if(gate != null){
+            TriTermDispatch.Result mounted = TriTermWorlds.autoMount(s, gate);
+            out.append(mounted.output).append('\n');
+            return mounted.code;
+        }
 
         if(!TriTermFs.exists(path)){
             out.append("ls: cannot access '").append(path).append("': No such file or directory\n");
             return 2;
         }
         if(!TriTermFs.isDir(path)){
-            out.append(TriTermFs.lsEntry(s, parentOf(path), leafOf(path), longFormat)).append('\n');
+            out.append(TriTermFs.lsEntry(s, parentOf(path), leafOf(path), longFormat, values)).append('\n');
             return 0;
         }
         Seq<String> names = TriTermFs.list(path);
         for(String name : names){
-            out.append(TriTermFs.lsEntry(s, path, name, longFormat)).append('\n');
+            out.append(TriTermFs.lsEntry(s, path, name, longFormat, values)).append('\n');
         }
         return 0;
     }
@@ -87,6 +105,13 @@ public class CoreFsCommands{
         int code = 0;
         for(String arg : args){
             String path = TriTermFs.resolve(s, arg);
+            String gate = TriTermWorlds.gate(path);
+            if(gate != null){
+                TriTermDispatch.Result mounted = TriTermWorlds.autoMount(s, gate);
+                out.append(mounted.output).append('\n');
+                code = mounted.code;
+                continue;
+            }
             if(!TriTermFs.exists(path)){
                 out.append("cat: ").append(arg).append(": No such file or directory\n");
                 code = 1;
@@ -110,6 +135,12 @@ public class CoreFsCommands{
             return 1;
         }
         String path = TriTermFs.resolve(s, args.first());
+        String gate = TriTermWorlds.gate(path);
+        if(gate != null){
+            TriTermDispatch.Result mounted = TriTermWorlds.autoMount(s, gate);
+            out.append(mounted.output).append('\n');
+            return mounted.code;
+        }
         if(!TriTermFs.exists(path)){
             out.append("stat: cannot statx '").append(args.first()).append("': No such file or directory\n");
             return 1;
@@ -285,6 +316,53 @@ public class CoreFsCommands{
             out.append(args.get(i));
         }
         if(newline) out.append('\n');
+        return 0;
+    }
+
+    private static int mount(TriTermSession s, Seq<String> args, String stdin, StringBuilder out){
+        Seq<String> ops = new Seq<>();
+        for(String a : args){
+            if(!a.startsWith("-")) ops.add(a);
+        }
+        if(ops.size == 0){
+            TriTermWorlds.Archive m = TriTermWorlds.mountedArchive();
+            if(m == null){
+                out.append("nothing mounted on /mnt\n");
+            }else{
+                out.append("/worlds/").append(m.name).append(" on /mnt type tri-save (ro)\n");
+            }
+            return 0;
+        }
+        String src = ops.first();
+        if(ops.size > 1 && !TriTermFs.normalize(ops.get(1)).equals(TriTermWorlds.MNT)){
+            out.append("mount: only /mnt is supported as target\n");
+            return 1;
+        }
+        if(TriTermWorlds.isMntPath(TriTermFs.normalize(src))){
+            out.append("mount: /mnt 不能挂到自己身上\n");
+            return 1;
+        }
+        String p = TriTermFs.normalize(src);
+        if(p.startsWith(TriTermWorlds.MOUNT + "/")) p = p.substring(TriTermWorlds.MOUNT.length() + 1);
+        int slash = p.indexOf('/');
+        if(slash >= 0) p = p.substring(0, slash);
+        if(p.isEmpty()){
+            out.append("mount: missing archive\n");
+            return 1;
+        }
+        out.append(TriTermWorlds.mountPrompt(s, p)).append('\n');
+        return 0;
+    }
+
+    private static int umount(TriTermSession s, Seq<String> args, String stdin, StringBuilder out){
+        if(args.size > 0){
+            String p = TriTermFs.normalize(args.first());
+            if(!p.equals(TriTermWorlds.MNT) && !p.equals("/")){
+                out.append("umount: ").append(args.first()).append(": not mounted\n");
+                return 1;
+            }
+        }
+        out.append(TriTermWorlds.umount()).append('\n');
         return 0;
     }
 

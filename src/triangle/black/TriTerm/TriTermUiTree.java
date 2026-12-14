@@ -60,6 +60,8 @@ public class TriTermUiTree{
         String[] parts = rest.split("/");
         for(String part : parts){
             if(cur == null) return null;
+            // self / other 是双桶虚拟目录，解析时透明跳过。
+            if(part.equals("self") || part.equals("other")) continue;
             if(part.equals("cells")) return null;
             if(part.startsWith("#")){
                 cur = findByName(cur, part.substring(1));
@@ -74,6 +76,23 @@ public class TriTermUiTree{
             cur = child(cur, index);
         }
         return cur;
+    }
+
+    /** 路径里最后一个 self/other 段的下标；没有返回 -1。 */
+    public static int lastBucketIndex(String path){
+        String p = TriTermFs.normalize(path);
+        int self = p.lastIndexOf("/self");
+        int other = p.lastIndexOf("/other");
+        int index = Math.max(self, other);
+        if(index < 0) return -1;
+        int end = index + (self > other ? 5 : 6);
+        if(end != p.length() && p.charAt(end) != '/') return -1;
+        return index;
+    }
+
+    public static boolean isBucketTail(String path, String bucket){
+        String p = TriTermFs.normalize(path);
+        return p.endsWith("/" + bucket);
     }
 
     public static Element child(Element parent, int index){
@@ -113,22 +132,15 @@ public class TriTermUiTree{
             return owner instanceof Table;
         }
         Element e = resolve(p);
-        return e instanceof Group;
+        return e != null;
     }
 
-    /** 目录项名：数字索引、hud、cells 或 #name。 */
+    /** 目录项名：self/other 双桶、数字索引、hud、scene。 */
     public static Seq<String> list(String path){
         Seq<String> out = new Seq<>();
         String p = TriTermFs.normalize(path);
         if(p.equals("/ui")){
-            out.add("hud");
-            Element root = sceneRoot();
-            if(root instanceof Group){
-                Seq<Element> children = ((Group)root).getChildren();
-                for(int i = 0; i < children.size; i++){
-                    out.add(Integer.toString(i));
-                }
-            }
+            out.addAll("scene", "hud");
             return out;
         }
         if(p.endsWith("/cells")){
@@ -144,21 +156,16 @@ public class TriTermUiTree{
             return out;
         }
         Element e = resolve(p);
-        if(e instanceof Table){
-            Table t = (Table)e;
-            Seq<Element> children = t.getChildren();
-            for(int i = 0; i < children.size; i++){
-                out.add(Integer.toString(i));
-            }
-            out.add("cells");
+        if(e == null) return out;
+        if(p.endsWith("/self")){
+            out.addAll(TriTermInstance.selfNames(e));
             return out;
         }
-        if(e instanceof Group){
-            Seq<Element> children = ((Group)e).getChildren();
-            for(int i = 0; i < children.size; i++){
-                out.add(Integer.toString(i));
-            }
+        if(p.endsWith("/other")){
+            out.addAll(TriTermInstance.childNames(e));
+            return out;
         }
+        out.addAll(TriTermInstance.SELF, TriTermInstance.OTHER);
         return out;
     }
 

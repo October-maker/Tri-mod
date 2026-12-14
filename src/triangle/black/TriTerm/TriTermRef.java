@@ -184,8 +184,9 @@ public final class TriTermRef{
 
         @Override
         public boolean touchDown(int screenX, int screenY, int pointer, KeyCode button){
-            if(button != KeyCode.mouseLeft || pointer < 0 || pointer >= MAX_POINTERS) return false;
-            if(!TriTermHotkeys.modifierDown()) return false;
+            if(pointer < 0 || pointer >= MAX_POINTERS) return false;
+            // 触发键与修饰键都来自原生 KeyBind（默认 Ctrl+Alt+左键），不支持修饰键的 Arc 上不会命中。
+            if(!TriTermKeybinds.matches(TriTermKeybinds.pick, button)) return false;
             if(Core.scene != null){
                 Vec2 stage = Core.scene.screenToStageCoordinates(new Vec2(screenX, screenY));
                 Element hit = Core.scene.hit(stage.x, stage.y, true);

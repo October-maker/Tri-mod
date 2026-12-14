@@ -1,7 +1,6 @@
 package triangle.black;
 
 import triangle.black.TriDraw.TriDrawIcon;
-import triangle.black.TriTerm.TriTermHotkeys;
 
 import arc.*;
 import arc.scene.style.TextureRegionDrawable;
@@ -20,6 +19,7 @@ import mindustry.ui.dialogs.SettingsMenuDialog.SettingsTable.Setting;
 /**
  * 三角模组的设置逻辑集中入口：仅在游戏设置界面新增“三角”分类页
  * （含“启动时显示欢迎界面”开关，与 TriWelcome 共用 STARTUP_DIALOG_KEY，状态保持同步）。
+ * TriTerm 的热键不用本页配置，而是原生 KeyBind，出现在「设置 → 控制」里 TriTerm 分组下。
  * 启动欢迎弹窗（入场动画 + 欢迎内容）由 TriWelcome 负责，与此处解耦。
  */
 public class TriSetting{
@@ -126,12 +126,6 @@ public class TriSetting{
 
                 // 调试模式：只在启动时读取；修改后必须重启，避免运行中内容注册表变化
                 t.checkPref(TriDebugMode.KEY, false, value -> showDebugRestartDialog());
-
-                // TriTerm 热键：原生 KeyBind 只能表达单键，组合键放在模组设置里。
-                // 修饰键默认 Ctrl+Alt；@ 触发键留空=鼠标左键；终端备份开关键默认 F8。
-                t.textPref(TriTermHotkeys.MODIFIER_KEY, TriTermHotkeys.DEFAULT_MODIFIER);
-                t.textPref(TriTermHotkeys.REF_KEY, TriTermHotkeys.DEFAULT_REF);
-                t.textPref(TriTermHotkeys.OPEN_KEY, TriTermHotkeys.DEFAULT_OPEN);
 
                 // 堆叠工厂配置面板布局：默认 / 全部竖直 / 全部横向
                 t.pref(new Setting(STACK_LAYOUT_KEY){

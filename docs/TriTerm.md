@@ -1,13 +1,20 @@
-# TriTerm v1.2 — Linux 风格的 Mindustry 终端
+# TriTerm v1.3 — Linux 风格的 Mindustry 终端
 
-TriTerm 是挂在 Arc Scene 顶层的悬浮终端。它把游戏状态映射成 Linux 风格路径，用常见 Linux 命令读写实例、规则、地形、内容表与整棵界面树。v1.2 起命令语义按 Linux 收敛：root 与普通无 sudo 用户走同一套 uid/gid、owner/group/ACL 规则，不再保留 v1.1 的专用语法。
+TriTerm 是挂在 Arc Scene 顶层的悬浮终端。它把游戏状态映射成 Linux 风格路径，用常见 Linux 命令读写实例、规则、地形、内容表与整棵界面树。v1.2 起命令语义按 Linux 收敛：root 与普通无 sudo 用户走同一套 uid/gid、owner/group/ACL 规则，不再保留 v1.1 的专用语法；v1.3 把每个实例拆成 `self`/`other` 两个桶，并把磁盘存档挂到 `/worlds`。
 
 ## 1. 入口、登录与快捷键
 
-- 终端开关有两套：原生 KeyBind **F7**（**设置 → 控制 → TriTerm 终端**）与三角设置页的备份热键 **Ctrl+Alt+F8**（修饰键默认 `Ctrl+Alt`，开关键默认 `F8`）。原生 KeyBind 只能表达单键，组合键放在模组设置里，两者并存。
+- 三条热键都是**原生按键绑定**（`KeyBind.add`），在 **设置 → 控制（按键绑定页）** 的 **TriTerm** 分组里，改键、取消绑定、重置与勾选“完全匹配”都走原版交互，组合键由原版改键对话框直接录制：
+
+| 绑定 | 默认 | 作用 |
+| --- | --- | --- |
+| `tri_term` | `F7` | 打开/关闭终端 |
+| `tri_term_pick` | `Ctrl+Alt+鼠标左键` | 抓取 `@` 引用 |
+| `tri_term_backup` | `Ctrl+Alt+F8` | 打开/关闭终端（备份） |
+
 - **Ctrl+Alt+左键**由插到 `Core.input` 输入链最前的 `InputProcessor` **抢先消费**：判定命中后 `touchDown` / `touchUp` / `touchDragged` 都返回 `true`，原生 `InputHandler` 与 Scene 收不到这次点击，不会顺带放方块、选单位或点 HUD。点在 TriTerm 自身窗口上时不拦截，照常选中文本/滚动。
 - 抓取规则：把光标下的方块、单位、地图格或 UI 元素存为当前 `@` 引用；游戏内优先选择可交互控件或 Label/Image 等叶子控件，点在全屏容器上时回退到世界拾取。引用路径会显示在终端里。
-- 三角设置页「TriTerm 热键」三项：修饰键（默认 `Ctrl+Alt`，可写 `Ctrl+Shift`、`Alt` 或留空）、`@` 抓取键（默认留空 = 鼠标左键）、终端开关键（默认 `F8`）。键名可写 `F8`、`T`、`num1`、`mouseLeft` 等；留空修饰键表示单键触发。
+- 顺序语义与原版一致：修饰键按“包含”匹配（`Ctrl+Alt+Shift+左键` 也算命中），在改键对话框里给某个绑定勾上**完全匹配**后，多按修饰键就不再触发。
 - 注意：若原版设置里启用了 `console`，`F8` 也会被原版控制台绑定捕获；此时按 `Ctrl+Alt+F8` 可能同时打开原版控制台。可把备份键改成 `F9` 等避开。
 - 输入框获得焦点时不会触发键盘热键；`Esc` 关闭窗口。
 - 终端挂在 `Core.scene.root` 顶层，**游戏内外都能打开**：主菜单、设置、编辑器、地图浏览等非游戏界面同样可用；`/ui` 也会遍历当前完整 Scene 树，便于调试原生 UI。
@@ -40,16 +47,21 @@ TriTerm 是挂在 Arc Scene 顶层的悬浮终端。它把游戏状态映射成 
 | `/proc/sys/tri/render/zoom` | 镜头缩放（写 `minZoom`） |
 | `/proc/sys/tri/rules/<key>` | 游戏规则：`waves`、`waveTimer`、`unitCap`、`infiniteResources`、各种倍率等（可写） |
 | `/sys/kernel/version` | 只读内核版本 |
-| `/dev/units/<pid>` | 单位属性（血量、队伍、类型、坐标、朝向） |
-| `/dev/buildings/<x>,<y>` | 建筑属性（血量、上限、启停、队伍、方块、朝向、配置、电力、物品、液体） |
+| `/dev/units/<pid>` | 单位：`self`（血量、类型、队伍、朝向、能力）与 `other`（坐标、状态/减益）；旧的 `health`、`team` 等扁平路径已删除，只认 `self`/`other` |
+| `/dev/buildings/<x>,<y>` | 建筑：`self`（pid、方块、队伍、血量、朝向、启停、配置；MRF 另有配方/进度/自动）与 `other`（物品、液体、电力，MRF 另有热量/欠压）；扁平写法 `health`、`items/copper` 已删除 |
+| `/dev/buildings/<x>,<y>/self/progress-1` | 同型多值用 `-1`、`-2` 后缀，编号即 MRF 堆叠层号；`layers` 给出层数 |
 | `/dev/buildings/by-type/<block>` | 按方块类型分组的视图 |
 | `/dev/buildings/by-team/<team>` | 按队伍分组的视图；可继续 `/by-type/<block>` 交叉筛选 |
 | `/dev/logic/<x>,<y>` | 逻辑处理器代码 |
 | `/world` | `width`、`height`、`tile_count`、`build_count`、`unit_count`；`/world/<x>,<y>` 是地块 |
 | `/world/buildings`、`/world/units`、`/world/tiles` | 实体与地块视图 |
 | `/content/{blocks,items,units,liquids}` | 内容注册表（原型属性可反射读写） |
-| `/ui` | **整棵 Arc Scene 树**：`/ui/hud` 是 HUD，`/ui/<n>` 是第 n 个子节点，`/ui/#name` 按 name 广度查找 |
-| `/ui/.../cells` | 任意 `Table` 的单元格目录；`cells/<行>,<列>` 指向单元格 actor |
+| `/ui` | **整棵 Arc Scene 树**：`/ui/hud` 是 HUD，`/ui/<n>` 是第 n 个子节点，`/ui/#name` 按 name 广度查找；每个元素也分 `self`（name/class/visible/坐标/尺寸/颜色/children，Table 另有 rows/cols/cellCount/cells）与 `other`（子节点索引，可继续 `/other/<j>` 嵌套） |
+| `/ui/.../self/cells` | 任意 `Table` 的单元格目录；`cells/<行>,<列>` 指向单元格 actor |
+| `/worlds` | 磁盘存档列表（已过滤 `*-backup.msav`）；`/worlds/<名>` 有存档头 `wave`、`version`、`loaded`，直接读实例/尺寸会自动挂载 |
+| `/mnt` | **默认存在、默认空**的挂载点；`mount /worlds/<名>` 把存档活化后挂到这里，`umount /mnt` 卸载 |
+| `/worlds/<名>/buildings/<x>,<y>` | 直读路径：首次读会提示 `yes` 活化并挂到 `/mnt`，随后自动重跑原命令；同一格叠多个建筑时依次为 `x,y`、`x,y#2`、`x,y#3` |
+| `/worlds/<名>/units/<类型>-<id>`、`/mnt/...` | 存档单位；`/mnt` 是同一份数据的挂载视图，属性结构与 `/dev/units` 相同，全部只读 |
 | `@` | 当前引用：`@` 等价于引用路径，`@/子路径` 在引用对象下继续寻址；可用 `@ -p` 只打印路径、`@ -c` 清除 |
 | `/etc/{passwd,group,acl}` | 账号、组、扩展 ACL；除 ACL 由命令维护外均只读 |
 | `/home/<user>` | 家目录（`.trishrc`、用户脚本与输出） |
@@ -57,19 +69,46 @@ TriTerm 是挂在 Arc Scene 顶层的悬浮终端。它把游戏状态映射成 
 
 `/ui` 的索引路径是稳定的，但 `Table` 的 `Cell` 行列字段在 Arc 中是包级私有，`cells/<行>,<列>` 只能按 `getCells()` 顺序与 `isEndRow()` 推导；跨列单元格之后的列号可能与布局器最终列号不同。需要绝对稳定时用 `cat /ui/.../cells` 查看顺序表。
 
+### self / other：实例的双桶
+
+每个实例（方块、单位、UI 元素）都是一棵小树，第一层固定两个目录：
+
+- `self`：实例自身的内容，如 `health`、`block`、`team`、`rotation`、`abilities`；文件内容就是当前值（`cat /dev/buildings/0,0/self/health` → `420`）。
+- `other`：外来的输入与附着物。建筑是 `items`、`liquids`、`power`（MRF 另有 `heat`、`undervoltage`）；单位是 `x`、`y`、`statuses`；UI 元素的 `other` 是它被附加的子节点索引。
+
+`ls` 只列文件名，`ls -l` 列名字与类型，`ls -la` 才把当前值追加在行末（超过 72 字符截断并加 `…`）。值随游戏帧变化，按 Linux 读 `/proc` 的习惯每次读取都取实时值。
+
+同一实例里同型多值（MRF 每层的进度与配方）用 `-1`、`-2` 后缀，后缀数字与层号对应：第 1 层是 `progress-1`、`recipe-1`、`auto-1`，总层数在 `layers`。
+
+### /mnt：把存档临时挂上来
+
+`/mnt` 和 Linux 一样是个空目录，默认就在那里等人挂载。`/worlds` 只列存档和存档头信息（`wave`、`version`、`loaded`）；直读 `/worlds/<名>/building`、`/size` 时会**自动挂载**（提示 `yes`，确认后活化并重跑原命令）。也可以手动挂：
+
+```
+mount /worlds/3      # 活化并存到 /mnt，首次要 yes
+ls /mnt              # map size buildings units ...
+ls -la /mnt/buildings
+cat /mnt/size
+umount /mnt          # 卸载；已活化的存档再次 mount 不再要 yes
+```
+
+挂载会真正跑一遍存档解析，等于把“死”存档短暂活化；解析在隔离世界里完成，结束后还原实体组与规则引用。主菜单和游戏内都能挂，区别只在提示：游戏内会额外警告“数据补丁与模组方块的 created() 副作用可能影响当前对局”。正在玩的那张存档会被拒绝——它的实例用 `/dev` 看就行。同一时刻只允许挂一个存档；直读另一个存档时若 `/mnt` 被占用，会先问“是否卸载并替换”（`yes`），替换后还要再输入一次 `yes` 才真正解析。已经活化过的存档再次挂载不再要求 `yes`。写入 `/mnt` 与 `/worlds` 一律返回 `Read-only file system`。
+
 ## 4. 命令 → Linux / 游戏映射
 
-| 命令 | Linux 原生效果 | TriTerm v1.2 中的含义 | 读写 |
+| 命令 | Linux 原生效果 | TriTerm v1.3 中的含义 | 读写 |
 |---|---|---|---|
-| `ls [-l]` | 列目录；`-l` 显示类型/权限/大小 | 列 VFS；`/ui` 列完整 Scene 树，`/ui/<n>` 列子节点与 `cells`；`-l` 描述控件类型、rows/cols/cells | 读 |
+| `ls [-l] [-a]` | 列目录；`-l` 长格式，`-la` 连隐藏/数值一起 | 列 VFS；短选项可组合（`-la`、`-al`）；`-la` 在行末追加当前值；实例目录只列 `self`/`other`；`/ui` 列完整 Scene 树 | 读 |
 | `cd` | 切换工作目录 | 切换 VFS 路径；`cd` 回家目录 | — |
 | `pwd` | 打印绝对路径 | 打印当前 VFS 路径 | 读 |
 | `cat` | 输出文件内容 | 读 VFS 文件；建筑/单位/地块/内容/UI 的属性读取（含 `cells/<r>,<c>`） | 读 |
 | `stat` | 文件/实体元数据 | 文件字节/行数、ACL 三段；实体血量、队伍、坐标、类型 | 读 |
+| `mount <存档>` | 挂载文件系统 | `mount /worlds/3` 把存档活化并挂到 `/mnt`（首次要 `yes`）；不带参数列出当前挂载 | 写 |
+| `umount /mnt` | 卸载 | 清空 `/mnt`；已活化的存档仍留在内存里，再次 `mount` 不再确认 | 写 |
 | `@ [PATH\|-p\|-c]` | 无对应 Linux 命令 | 显示/设置当前引用；`@ PATH` 选择目标，`@ -p` 只打印路径，`@ -c` 清除；`@` 和 `@/子路径` 可出现在任意路径参数中，例如 `cat @/health`、`ls @`、`chmod u+w @`；Ctrl+Alt+左键由输入处理器拦截后抓取 | — |
 | `find [-name] [-group] [-type b\|u\|t\|d\|f]` | 递归查找 | `find /world -type b` 列建筑；`find /ui -name '*Button*'` 搜界面；`find /content -name '*conveyor*'` | 读 |
 | `grep [-i] [-n]` | 文本过滤 | 过滤文件或管道 | 读 |
-| `echo [--raw] > PATH` | 输出/写文件 | **通用属性写入口**：`echo 280 > /dev/buildings/1,1/health`；`echo --raw` 允许越界；`echo 投影轨道 > /world/2,2/block` 改地块 | 写 |
+| `echo [--raw] > PATH` | 输出/写文件 | **通用属性写入口**：`echo 280 > /dev/buildings/1,1/self/health`；`echo --raw` 允许越界；`echo 投影轨道 > /world/2,2/block` 改地块 | 写 |
 | `ps` | 进程列表 | 列出单位与建筑（pid、队伍、类型、血量、坐标） | 读 |
 | `pgrep [-f]` | 按名找 PID | 按单位类型 / 方块名匹配 pid | 读 |
 | `kill [-TERM\|-KILL\|-STOP\|-CONT]` | 发信号 | `-TERM` 默认；`-KILL`/`-9` 摧毁单位或建筑；`-STOP` 停用建筑；`-CONT` 恢复 | 写 |
@@ -90,7 +129,7 @@ TriTerm 是挂在 Arc Scene 顶层的悬浮终端。它把游戏状态映射成 
 | `history` | 历史 | 当前会话命令历史 | 读 |
 | `exit` | 退出 shell | 关闭终端窗口；无登录提示，再次打开时按当前模式自动登录 | — |
 
-支持 `|`、`>`/`>>`、`;`、`&&`/`||`。单条输出超过 400 行截断；`ps`/`find` 最多 400 个实体。`echo --raw` 与高风险属性（`maxHealth`、`config`、地块方块/地板、内容原型、UI 坐标/尺寸）会要求输入 `yes` 二次确认；60 秒未输入自动取消。
+支持 `|`、`>`/`>>`、`;`、`&&`/`||`。单条输出超过 400 行截断；`ps`/`find` 最多 400 个实体。`echo --raw` 与高风险属性（`maxHealth`、`config`、地块方块/地板、内容原型、UI 坐标/尺寸）会要求输入 `yes` 二次确认；60 秒未输入自动取消。`/worlds/<名>/buildings|units` 首次访问同样要输入 `yes`，取消后该次命令作废，重新执行原命令即可再次触发。
 
 ## 5. 已丢弃的 v1.1 语义
 
@@ -117,6 +156,8 @@ TriTerm 是挂在 Arc Scene 顶层的悬浮终端。它把游戏状态映射成 
 | `chown <team>` 只写队伍 | 删除歧义 | `chown :<team>`；`chown user:team` 同时改所有者 |
 | 写 `/dev/buildings/<x>,<y>/team` | 删除 | `chown :<team> ...`（属性 `team` 只读） |
 | 默认模式“一律只读” | 删除 | 普通用户按 owner/team/ACL 判定，可写自己或获授权的方块 |
+| `/dev/buildings/<x>,<y>/health`、`/items/copper` 这类扁平路径 | 删除 | `/self/health`、`/other/items/copper`；输入旧路径返回 `No such file or directory` |
+| 无 | — | `/worlds/<名>/buildings` 直读已恢复，会提示 `yes` 自动挂载 |
 | `sudo` / `su` 提权 | 不提供 | 返回 127；root 只在调试模式自动登录 |
 
 ## 6. 预留：原生 API 的 Linux 命令映射（本轮不实现）

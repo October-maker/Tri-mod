@@ -31,6 +31,9 @@ public class TriTermDispatch{
     private static final ObjectMap<String, Handler> handlers = new ObjectMap<>();
     private static final ObjectMap<String, String> aliases = new ObjectMap<>();
 
+    /** 最近执行的一段命令文本；活化存档后用它自动重跑原命令。 */
+    public static String currentCommand = "";
+
     static{
         aliases.put("whoami", "id");
         aliases.put("man", "help");
@@ -94,6 +97,7 @@ public class TriTermDispatch{
 
     private static Result execOne(TriTermSession session, String line){
         Result result = new Result();
+        currentCommand = line;
         TriTermParser.Parsed parsed = TriTermParser.parse(line);
         if(parsed.stages.size == 0){
             result.code = 0;

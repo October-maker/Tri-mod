@@ -163,7 +163,7 @@ public class TriTermWindow{
         Core.scene.root.addChild(root);
         Core.scene.root.addChild(resizer);
 
-        appendRaw("输入 help 查看命令；原生 F7 或 Ctrl+Alt+F8 开关终端（三角设置页可改热键）；Ctrl+Alt+左键选择 @ 引用\n\n");
+        appendRaw("输入 help 查看命令；F7 或 Ctrl+Alt+F8 开关终端（设置→控制可改热键）；Ctrl+Alt+左键选择 @ 引用\n\n");
         loginAs(defaultLoginName());
     }
 
