@@ -50,6 +50,7 @@ public class TriTerm{
         Events.on(ClientLoadEvent.class, e -> {
             TriTermRef.registerInput();
             TriTermAcl.init();
+            TriLoadDialog.install();
         });
         Events.on(WorldLoadEvent.class, e -> {
             TriTermRef.registerInput();
@@ -102,13 +103,37 @@ public class TriTerm{
                     "echo --raw 99999 > " + path + "/health", "yes",
                     "chmod u+w " + path, "chmod u:someone+rwx " + path, "getfacl " + path,
                     "setfacl -m u:someone:rw " + path, "getfacl " + path,
-                    "chmod u+x /dev/buildings", "chmod 755 /dev/buildings", "sudo ls /"
+                    "chmod u+x /dev/buildings", "chmod 755 /dev/buildings", "sudo ls /",
+                    "tri --version", "pacman"
                 );
                 for(String cmd : cmds){
                     TriTermDispatch.Result r = TriTermDispatch.exec(test, cmd);
                     String out = r.output == null ? "" : r.output.replace("\n", " | ");
                     if(out.length() > 220) out = out.substring(0, 220) + "...";
                     arc.util.Log.info("[TriTermTest] @ -> @ : @", cmd, r.code, out);
+                }
+                try{
+                    mindustry.game.Saves.SaveSlot probeSlot = null;
+                    for(mindustry.game.Saves.SaveSlot s : Vars.control.saves.getSaveSlots()){
+                        if(s.file != null && "0.msav".equals(s.file.name())){ probeSlot = s; break; }
+                    }
+                    if(probeSlot != null){
+                        arc.files.Fi copy = Vars.saveDirectory.child("tri-rewrite-probe.msav");
+                        arc.files.Fi out = Vars.saveDirectory.child("tri-rewrite-probe.out.msav");
+                        if(copy.exists()) copy.delete();
+                        if(out.exists()) out.delete();
+                        probeSlot.file.copyTo(copy);
+                        mindustry.io.SaveOptions opt = new mindustry.io.SaveOptions();
+                        opt.extraTags = TriSaveInfo.rewriteTags();
+                        String err = TriTermWorlds.rewrite(copy, out, opt);
+                        boolean valid = err == null && mindustry.io.SaveIO.isSaveValid(out);
+                        arc.util.Log.info("[TriTermTest] rewrite-probe err=@ valid=@ mods=@ savedTri=@",
+                            err, valid, java.util.Arrays.toString(probeSlot.meta.mods), TriSaveInfo.savedVersion(probeSlot));
+                        copy.delete();
+                        out.delete();
+                    }
+                }catch(Throwable t){
+                    arc.util.Log.warn("[TriTermTest] rewrite-probe failed: @", t.toString());
                 }
                 TriTermSession guest = new TriTermSession();
                 TriTermDispatch.Result denied = TriTermDispatch.exec(guest, "echo 999 > /proc/sys/tri/wave");
@@ -396,3 +421,5 @@ public class TriTerm{
         return window;
     }
 }
+
+

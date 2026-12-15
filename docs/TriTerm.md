@@ -215,3 +215,42 @@ java -Dtri.term.test=true -Dtri.debug=true -jar "C:\Users\Day19\Mindustry\Mindus
 ## 9. 参照 TheJourneyTool 的部分
 
 见 `docs/TriTerm-JourneyTool.md`：借用其「全部解锁 / 清空研究 / 设置浏览 / 缩放档位 / 沙盒源」语义，分别落到 `sysctl`、`/proc/sys/tri/render/zoom`、`echo`/`/world` 上；未复制其方块与弹窗。
+
+
+## 10. 存档版本、pacman 重写与编译 id（v1.4）
+
+### 版本来源
+
+不再使用旁挂 zip。存档列表按钮上的版本号直接读原版存档头 `SaveMeta.mods`（格式 `模组名:版本`），
+显示为 `Tri <版本>`；调试模式额外显示 `build <id>`（重写过的存档从原版 `tags` 读取，旧存档显示本机 build）。
+
+### 编译 id
+
+- 编译 id 存放在 `build-id.txt`，初始 0；`tools/build-mod.ps1` 每次成功编译后 +1。
+- `tri --version` 输出模组版本；调试模式换行再输出 `build <id>`。
+- `BuildInfo.java` 由脚本在编译前重写，不要手改。
+
+### pacman（仅 root）
+
+```
+pacman -Syu    # 游戏内只处理当前存档；不在游戏内处理全部存档；重写版本不一致的存档
+pacman -Syy    # 强制重写全部目标（即使版本一致）
+```
+
+- 普通用户得到 `error: you cannot perform this operation unless you are root.`
+- 执行前用英文列出目标存档与风险，要求 `[Y/n]`，`y`/`yes` 才执行。
+- 重写流程：先在存档旁生成 `<名>.msav.bak-<时间戳>` 备份 → 隔离世界加载原存档 →
+  写入临时文件并 `SaveIO.isSaveValid` 校验 → 替换原 `.msav`，同时把 `tri.version`、
+  `tri.build` 写入原版存档 tags。
+- 风险：若方块/单位 id 在版本间位移，重写后的存档仍可能无法读取；pacman 会明确提示
+  先备份整个 saves 文件夹。
+
+### 进入旧版本存档
+
+存档列表点击版本不一致的存档时弹出「是否更新存档模组版本」：
+
+- **是**：执行上述重写流程（自动备份 + 校验），成功后进入存档；失败则弹窗显示原因，不进入。
+- **取消**：返回列表。
+
+> 已取消“旁挂 trimods.zip”和“否（按存档内模组另起进程）”方案；存档模组信息只存在于
+> 原版 `.msav` 头与 tags 中。

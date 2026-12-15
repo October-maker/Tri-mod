@@ -13,6 +13,7 @@ import mindustry.gen.Groups;
 import mindustry.gen.Unit;
 import mindustry.io.SaveIO;
 import mindustry.io.SaveMeta;
+import mindustry.io.SaveOptions;
 import mindustry.world.Tile;
 import mindustry.world.Tiles;
 import mindustry.world.WorldContext;
@@ -369,6 +370,87 @@ public class TriTermWorlds{
     }
 
     /**
+     * 用当前模组把存档重写到另一个文件（pacman 重写 .msav 用）。
+     *
+     * <p>在隔离的 {@link World} 与全新 {@link mindustry.core.GameState} 里加载原存档，
+     * 再用 {@link SaveIO#write(Fi, SaveOptions)} 写到 {@code target}；调用方负责先备份、
+     * 校验 target 并替换原文件。结束后还原 {@code Vars.state}/{@code Vars.world} 与实体组。
+     *
+     * @return null 表示成功，否则为可展示的错误原因
+     */
+    public static String rewrite(Fi file, Fi target, SaveOptions options){
+        if(!file.exists()) return "No such save: " + file.name();
+        World scratch = new World();
+        WorldContext context = archiveContext(scratch);
+        if(context == null) return "当前版本没有可用的世界上下文，无法重写。";
+
+        Seq<Building> snapBuild = new Seq<>();
+        for(Building b : Groups.build) snapBuild.add(b);
+        Seq<Unit> snapUnit = new Seq<>();
+        for(Unit u : Groups.unit) snapUnit.add(u);
+        Seq<Entityc> snapAll = new Seq<>();
+        for(Entityc e : Groups.all) snapAll.add(e);
+        Seq<mindustry.gen.PowerGraphUpdaterc> snapPower = new Seq<>();
+        for(mindustry.gen.PowerGraphUpdaterc p : Groups.powerGraph) snapPower.add(p);
+
+        mindustry.core.GameState oldState = Vars.state;
+        World oldWorld = Vars.world;
+        Vars.state = new mindustry.core.GameState();
+        Vars.world = scratch;
+        try{
+            SaveIO.load(file, context);
+            SaveIO.write(target, options);
+            return null;
+        }catch(Throwable t){
+            arc.util.Log.err("[worlds] rewrite failed: " + file.name(), t);
+            return rootCause(t);
+        }finally{
+            if(Vars.world == scratch){
+                Seq<Entityc> extra = new Seq<>();
+                for(Entityc e : Groups.all){
+                    if(!snapAll.contains(e, true)) extra.add(e);
+                }
+                for(Entityc e : extra){
+                    try{
+                        e.remove();
+                    }catch(Throwable ignored){
+                    }
+                }
+                Seq<Building> extraBuild = new Seq<>();
+                for(Building b : Groups.build){
+                    if(!snapBuild.contains(b, true)) extraBuild.add(b);
+                }
+                for(Building b : extraBuild){
+                    try{
+                        b.remove();
+                    }catch(Throwable ignored){
+                    }
+                }
+                Seq<Unit> extraUnit = new Seq<>();
+                for(Unit u : Groups.unit){
+                    if(!snapUnit.contains(u, true)) extraUnit.add(u);
+                }
+                for(Unit u : extraUnit){
+                    try{
+                        u.remove();
+                    }catch(Throwable ignored){
+                    }
+                }
+            }
+            Vars.world = oldWorld;
+            Vars.state = oldState;
+            Groups.build.clear();
+            for(Building b : snapBuild) Groups.build.add(b);
+            Groups.unit.clear();
+            for(Unit u : snapUnit) Groups.unit.add(u);
+            Groups.all.clear();
+            for(Entityc e : snapAll) Groups.all.add(e);
+            Groups.powerGraph.clear();
+            for(mindustry.gen.PowerGraphUpdaterc p : snapPower) Groups.powerGraph.add(p);
+        }
+    }
+
+    /**
      * 自建世界上下文：只负责造瓦片，begin/end 完全空转。
      *
      * <p>原版 {@code World$Context.end()} 会 {@code world.endMapLoad()}，进而触发
@@ -376,7 +458,7 @@ public class TriTermWorlds{
      * {@code Vars.world}），在解包一份“死”存档时既没必要也会污染当前进程。这里把副作用去掉，
      * 存档只落到隔离的 {@code scratch} 世界里。
      */
-    private static WorldContext archiveContext(World scratch){
+    public static WorldContext archiveContext(World scratch){
         try{
             scratch.tiles = new Tiles(1, 1);
         }catch(Throwable t){

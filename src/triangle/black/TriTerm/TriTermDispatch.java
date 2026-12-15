@@ -7,6 +7,7 @@ import triangle.black.TriTerm.command.CoreFsCommands;
 import triangle.black.TriTerm.command.CoreProcCommands;
 import triangle.black.TriTerm.command.CoreShellCommands;
 import triangle.black.TriTerm.command.CoreSysCommands;
+import triangle.black.TriTerm.command.TriPkgCommands;
 
 /**
  * 命令注册与执行：解析一行 → 逐段执行 → 管道传递 → 重定向 → 审计。
@@ -43,6 +44,7 @@ public class TriTermDispatch{
         CoreProcCommands.register();
         CoreSysCommands.register();
         CoreShellCommands.register();
+        TriPkgCommands.register();
     }
 
     private TriTermDispatch(){}

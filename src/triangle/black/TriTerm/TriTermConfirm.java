@@ -18,14 +18,21 @@ public class TriTermConfirm{
         public String prompt;
         public String command;
         public float deadline;
+        /** true 时接受 y/yes（pacman 风格）；false 时只接受 yes。 */
+        public boolean yn;
         public java.util.concurrent.Callable<TriTermDispatch.Result> action;
     }
 
     public static void ask(TriTermSession session, String prompt, java.util.concurrent.Callable<TriTermDispatch.Result> action){
+        ask(session, prompt, action, false);
+    }
+
+    public static void ask(TriTermSession session, String prompt, java.util.concurrent.Callable<TriTermDispatch.Result> action, boolean yn){
         Pending p = new Pending();
         p.prompt = prompt;
         p.command = session == null ? "" : prompt;
         p.deadline = Time.time + TIMEOUT;
+        p.yn = yn;
         p.action = action;
         if(session != null){
             session.confirm = p;
@@ -50,8 +57,9 @@ public class TriTermConfirm{
         }
         session.confirm = null;
 
-        String line = input == null ? "" : input.trim();
-        if(!"yes".equals(line)){
+        String line = input == null ? "" : input.trim().toLowerCase();
+        boolean yes = p.yn ? (line.equals("y") || line.equals("yes")) : line.equals("yes");
+        if(!yes){
             return TriTermDispatch.result("已取消。", 1);
         }
 
