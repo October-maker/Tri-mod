@@ -10,6 +10,7 @@ import mindustry.game.EventType.BlockDestroyEvent;
 import mindustry.game.EventType.ClientLoadEvent;
 import mindustry.game.EventType.Trigger;
 import mindustry.game.EventType.WorldLoadEvent;
+import triangle.black.TriDebugMode;
 
 /**
  * TriTerm 的入口与全局状态。
@@ -80,10 +81,22 @@ public class TriTerm{
                 // 自检地图：在菜单背景上放一个传送带，验证 /dev/buildings 的属性读写与 ACL。
                 String coord = placeTestBuilding();
                 String path = coord.equals("none") ? "/dev/buildings/0,0" : "/dev/buildings/" + coord;
+                String worldPath = path.replace("/dev/buildings/", "/world/buildings/");
+                TriTermRef.Pick pickProbe = TriTermRef.pickOf(path);
+                String devPath = pickProbe == null || pickProbe.devPath.isEmpty()
+                    ? "mindustry.content.Blocks#conveyor" : pickProbe.devPath;
+                arc.util.Log.info("[TriTermTest] pick world=@ vfs=@ dev=@ text=@",
+                    pickProbe == null ? "" : pickProbe.worldPath,
+                    pickProbe == null ? "" : pickProbe.vfsRoot,
+                    pickProbe == null ? "" : pickProbe.devPath,
+                    pickProbe == null ? "" : pickProbe.text(true).replace("\n", " | "));
                 arc.scene.Element table = firstTable();
                 String uiTable = table == null ? "/ui/hud" : TriTermUiTree.pathOf(table);
                 Seq<String> cmds = Seq.with(
                     "help", "uname -a", "id", "uptime", "env", "sysctl",
+                    "ls " + worldPath + "/self", "cat " + worldPath + "/self/health", "stat " + worldPath,
+                    "ls " + devPath, "cat " + devPath + "/name", "stat " + devPath,
+                    "echo 1 > " + devPath + "/health",
                     "ls /", "ls /proc", "ls /proc/sys/tri", "ls /ui", "cat /world/width", "cat /world/height",
                     "cat /proc/sys/tri/wave", "cat /proc/tri/entities", "cat /etc/passwd",
                     "pwd", "cd /dev", "pwd", "stat /world/0,0",
@@ -98,6 +111,7 @@ public class TriTerm{
                     "ls -l /dev/buildings", "ls " + path,
                     "@ " + path, "@", "cat @/health", "ls @",
                     "echo 0.5 > @/health", "cat @/health", "chmod u+w @",
+                    "@ " + worldPath, "@ -p", "ls @/self", "cat /proc/tri/ref",
                     "@ " + uiTable, "ls @", "@ -p", "@ -c", "@",
                     "cat " + path + "/health", "echo 100 > " + path + "/health",
                     "echo --raw 99999 > " + path + "/health", "yes",
@@ -371,14 +385,14 @@ public class TriTerm{
     private static void update(){
         if(Core.scene == null) return;
 
-        // Ctrl+Alt+左键：输入处理器已消费点击，这里只负责把结果打印到终端/提示。
-        String clicked = TriTermRef.consumePending();
+        // Ctrl+Alt+左键：输入处理器已消费点击，这里只负责把结果打印到终端/提示并复制世界路径。
+        TriTermRef.Pick clicked = TriTermRef.consumePending();
         if(clicked != null) notifyPick(clicked);
 
         // 同一个绑定改成键盘键时走这里；鼠标键已由输入处理器处理，避免重复抓取。
         if(clicked == null && !TriTermKeybinds.isMouse(TriTermKeybinds.pick)
             && Core.scene != null && !Core.scene.hasKeyboard() && TriTermKeybinds.tapped(TriTermKeybinds.pick)){
-            String picked = TriTermRef.captureCursor();
+            TriTermRef.Pick picked = TriTermRef.captureCursor();
             if(picked != null) notifyPick(picked);
         }
 
@@ -394,8 +408,15 @@ public class TriTerm{
         }
     }
 
-    private static void notifyPick(String picked){
-        String message = "[@] " + picked;
+    /** 选中结果：第 1 行世界路径、第 2 行 VFS 实例根、第 3 行开发路径（仅调试模式），并把世界路径复制到剪贴板。 */
+    private static void notifyPick(TriTermRef.Pick picked){
+        if(picked == null) return;
+        String message = picked.text(TriDebugMode.enabled());
+        try{
+            Core.app.setClipboardText(picked.worldPath);
+        }catch(Throwable ignored){
+            // 剪贴板不可用时不影响选中结果本身。
+        }
         if(window != null && window.visible()) window.appendSystem("\n" + message + "\n");
         else Vars.ui.showInfoFade(message);
     }

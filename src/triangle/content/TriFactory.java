@@ -567,6 +567,7 @@ public class TriFactory {
             health = 320;
             itemCapacity = 60;
             liquidCapacity = 80;
+            stackLimit = 3;
             squareSprite = true;
             buildCostMultiplier = 0.8f;
             researchCost = with(

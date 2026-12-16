@@ -46,7 +46,7 @@ public class TriTermFs{
         "/home", "/var", "/var/log", "/bin", "/tmp", "/etc"
     );
 
-    public static final Seq<String> PROC_FILES = Seq.with("wave", "wavetime", "tps", "entities", "version", "uptime", "tick");
+    public static final Seq<String> PROC_FILES = Seq.with("wave", "wavetime", "tps", "entities", "version", "uptime", "tick", "ref");
 
     public static final Seq<String> RULE_KEYS = Seq.with(
         "waves", "waveTimer", "waveSpacing", "initialWaveSpacing", "unitCap",
@@ -69,9 +69,10 @@ public class TriTermFs{
 
     // ---------------------------------------------------------------- 路径
 
-    /** 规范化路径：处理 ~、相对路径、. 与 ..（不依赖会话）。 */
+    /** 规范化路径：处理 ~、相对路径、. 与 ..（不依赖会话）；模组开发环境路径保持原样。 */
     public static String normalize(String path){
         if(path == null || path.isEmpty()) return "/";
+        if(TriTermDev.isDevPath(path)) return path;
         Seq<String> parts = new Seq<>();
         for(String p : path.split("/")){
             if(p.isEmpty() || p.equals(".")) continue;
@@ -84,6 +85,14 @@ public class TriTermFs{
         return "/" + parts.toString("/");
     }
 
+    /** 世界路径别名：/world/buildings/&lt;x,y&gt;... → /dev/buildings/...，/world/units/&lt;id&gt;... → /dev/units/...。 */
+    public static String alias(String path){
+        if(path == null) return null;
+        if(path.startsWith("/world/buildings/")) return "/dev/buildings/" + path.substring("/world/buildings/".length());
+        if(path.startsWith("/world/units/")) return "/dev/units/" + path.substring("/world/units/".length());
+        return path;
+    }
+
     public static String resolve(TriTermSession session, String path){
         if(path == null || path.isEmpty()) return session.cwd;
         // @ 是当前引用别名：@ 等价于引用路径，@/子路径 等价于在引用对象下继续寻址。
@@ -91,6 +100,8 @@ public class TriTermFs{
             String ref = TriTermRef.path();
             if(ref != null) path = ref + path.substring(1);
         }
+        // 模组开发环境路径（pkg.Class#field）不走 cwd 相对路径。
+        if(TriTermDev.isDevPath(path)) return path;
         if(path.equals("~")) return session.home;
         if(path.startsWith("~/")) path = session.home + path.substring(1);
         if(!path.startsWith("/")) path = (session.cwd.equals("/") ? "" : session.cwd) + "/" + path;
@@ -111,7 +122,8 @@ public class TriTermFs{
     // ---------------------------------------------------------------- 目录判定
 
     public static boolean isDir(String path){
-        String p = normalize(path);
+        String p = alias(normalize(path));
+        if(TriTermDev.isDevPath(p)) return TriTermDev.isDir(p);
         if(DIRS.contains(p, false)) return true;
         if(isHome(p)) return true;
         if(TriTermWorlds.isMntPath(p)){
@@ -177,7 +189,8 @@ public class TriTermFs{
     }
 
     public static boolean exists(String path){
-        String p = normalize(path);
+        String p = alias(normalize(path));
+        if(TriTermDev.isDevPath(p)) return TriTermDev.exists(p);
         if(isDir(p)) return true;
         if(TriTermWorlds.isMntPath(p)){
             if(p.equals(TriTermWorlds.MNT)) return true;
@@ -214,8 +227,9 @@ public class TriTermFs{
     // ---------------------------------------------------------------- 列举
 
     public static Seq<String> list(String path){
-        String p = normalize(path);
+        String p = alias(normalize(path));
         Seq<String> out = new Seq<>();
+        if(TriTermDev.isDevPath(p)) return TriTermDev.list(p);
         if(p.equals("/")){
             out.addAll("proc", "sys", "dev", "world", "worlds", "mnt", "content", "ui", "etc", "home", "var", "bin", "tmp");
             return out;
@@ -381,8 +395,9 @@ public class TriTermFs{
     }
 
     public static String read(TriTermSession session, String path){
-        String p = normalize(path);
+        String p = alias(normalize(path));
         try{
+            if(TriTermDev.isDevPath(p)) return TriTermDev.read(p);
             if(TriTermUiTree.isUiPath(p)) return readUi(p);
             if(TriTermWorlds.isMntPath(p)){
                 TriTermWorlds.Archive m = TriTermWorlds.mountedArchive();
@@ -480,6 +495,10 @@ public class TriTermFs{
             return String.format(Locale.ROOT, "%02d:%02d:%02d up", seconds / 3600, (seconds % 3600) / 60, seconds % 60);
         }
         if(leaf.equals("tick")) return Long.toString((long)Vars.state.tick);
+        if(leaf.equals("ref")){
+            TriTermRef.Pick p = TriTermRef.lastPick();
+            return p == null ? "(no reference)" : p.text(true);
+        }
         return "No such proc entry";
     }
 
@@ -579,10 +598,11 @@ public class TriTermFs{
 
     /** 写属性；返回 Outcome（pending=true 表示已挂起，等待 yes）。 */
     public static Outcome write(TriTermSession session, String path, String value, boolean append){
-        String p = normalize(path);
+        String p = alias(normalize(path));
         if(session == null) return Outcome.err("Permission denied");
 
         try{
+            if(TriTermDev.isDevPath(p)) return Outcome.err("Read-only file system: 开发路径是只读视图");
             if(p.startsWith("/proc/sys/tri/")) return writeSys(session, p.substring("/proc/sys/tri/".length()), value);
             if(p.startsWith("/proc/") || p.startsWith("/sys/")) return Outcome.err("Read-only file system");
             if(p.equals("/etc/passwd") || p.equals("/etc/group") || p.startsWith("/etc/")) return Outcome.err("Read-only file system");
@@ -795,7 +815,8 @@ public class TriTermFs{
 
     /** stat 的详细输出。 */
     public static String statLines(TriTermSession session, String path){
-        String p = normalize(path);
+        String p = alias(normalize(path));
+        if(TriTermDev.isDevPath(p)) return TriTermDev.stat(p);
         if(p.startsWith("/dev/buildings/") && building(p) != null){
             Building b = building(p);
             int[] cls = TriTermAcl.baseMode(b);
@@ -854,7 +875,7 @@ public class TriTermFs{
     }
 
     public static Building building(String path){
-        String p = normalize(path);
+        String p = alias(normalize(path));
         if(!p.startsWith("/dev/buildings/") && !p.startsWith("/dev/logic/")) return null;
         String rest = p.startsWith("/dev/buildings/") ? p.substring("/dev/buildings/".length()) : p.substring("/dev/logic/".length());
         if(rest.startsWith("by-type") || rest.startsWith("by-team")) return null;
@@ -864,7 +885,7 @@ public class TriTermFs{
     }
 
     public static Unit unit(String path){
-        String p = normalize(path);
+        String p = alias(normalize(path));
         if(!p.startsWith("/dev/units/")) return null;
         String[] parts = p.substring("/dev/units/".length()).split("/");
         return TriTermProc.findUnit(parseInt(parts[0]));
@@ -923,7 +944,7 @@ public class TriTermFs{
 
     /** {@code /dev/buildings/<x,y>} 之后的相对路径（不含前导斜杠）。 */
     public static String buildingRest(String path){
-        String p = normalize(path);
+        String p = alias(normalize(path));
         if(!p.startsWith("/dev/buildings/")) return "";
         String tail = p.substring("/dev/buildings/".length());
         if(tail.startsWith("by-type") || tail.startsWith("by-team")) return "";
@@ -932,7 +953,7 @@ public class TriTermFs{
     }
 
     public static String unitRest(String path){
-        String p = normalize(path);
+        String p = alias(normalize(path));
         if(!p.startsWith("/dev/units/")) return "";
         String tail = p.substring("/dev/units/".length());
         int slash = tail.indexOf('/');

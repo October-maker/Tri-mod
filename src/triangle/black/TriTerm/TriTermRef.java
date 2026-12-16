@@ -16,18 +16,59 @@ import mindustry.gen.Building;
 import mindustry.gen.Groups;
 import mindustry.gen.Unit;
 import mindustry.world.Tile;
+import triangle.black.TriDebugMode;
 
 /**
- * TriTerm 的当前对象引用（{@code @}）。
+ * TriTerm 的当前对象引用（{@code @}）与选中结果。
  *
- * <p>引用本身只保存一条规范 VFS 路径，因此方块、单位、地块、UI 元素和普通虚拟文件
- * 都能用同一套路径命令操作。Ctrl+Alt+左键用于从场景中抓取引用；{@code TriTermFs.resolve}
+ * <p>引用本身只保存一条规范 VFS 路径（选中世界实例时即其世界绝对路径），因此方块、单位、地块、UI 元素
+ * 和普通虚拟文件都能用同一套路径命令操作。Ctrl+Alt+左键用于从场景中抓取引用；{@code TriTermFs.resolve}
  * 会把 {@code @} 和 {@code @/子路径} 展开成这条路径。
+ *
+ * <p>每次抓取都会生成一个 {@link Pick}，同时携带三条绝对路径：世界路径、虚拟文件系统实例根、
+ * 模组开发环境路径（{@code 类#字段}）。终端显示的第三行仅调试模式可见，但 {@link Pick} 本身
+ * 始终完整保留，非玩家读取可经 {@link #lastPick()} 或 {@code /proc/tri/ref} 取得。
  */
 public final class TriTermRef{
 
+    /** 一次选中的结构化结果，可被终端以外的代码读取。 */
+    public static final class Pick{
+        /** building / unit / tile / ui / content / file。 */
+        public final String kind;
+        /** 世界中对应实例的绝对路径（方块 /world/buildings/x,y，单位 /dev/units/id，地块 /world/x,y，UI /ui/...）。 */
+        public final String worldPath;
+        /** 虚拟文件系统中对应实例的源文件/根目录（/dev/buildings/x,y、/dev/units/id、/ui/...）。 */
+        public final String vfsRoot;
+        /** 模组开发环境路径（如 triangle.content.TriFactory#BulletFactory，UI 为元素类名）；未知时为空串。 */
+        public final String devPath;
+
+        public Pick(String kind, String worldPath, String vfsRoot, String devPath){
+            this.kind = kind;
+            this.worldPath = worldPath;
+            this.vfsRoot = vfsRoot;
+            this.devPath = devPath == null ? "" : devPath;
+        }
+
+        /** 终端三行文案：第 1 行世界路径，第 2 行 VFS 源文件，第 3 行开发路径（仅调试模式）。 */
+        public String text(boolean debug){
+            StringBuilder sb = new StringBuilder();
+            sb.append(worldPath == null ? "" : worldPath).append('\n');
+            sb.append(vfsRoot == null ? "" : vfsRoot);
+            if(debug && devPath != null && !devPath.isEmpty()){
+                sb.append('\n').append(devPath);
+            }
+            return sb.toString();
+        }
+
+        @Override
+        public String toString(){
+            return text(true);
+        }
+    }
+
     private static String path;
-    private static String pending;
+    private static Pick lastPick;
+    private static Pick pendingPick;
     private static TriTermPickProcessor processor;
 
     private TriTermRef(){
@@ -49,6 +90,8 @@ public final class TriTermRef{
 
     public static void clear(){
         path = null;
+        lastPick = null;
+        pendingPick = null;
     }
 
     /** 设置引用；路径必须存在，失败时保留旧引用。 */
@@ -57,48 +100,71 @@ public final class TriTermRef{
         String normalized = TriTermFs.normalize(value);
         if(!TriTermFs.exists(normalized)) return null;
         path = normalized;
+        lastPick = pickOf(normalized);
         return path;
     }
 
-    /** 供 {@code @} 命令打印的简要说明。 */
-    public static String describe(String value){
-        if(value == null) return "@: no reference";
-        StringBuilder out = new StringBuilder("@ -> ").append(value);
+    /** 最近一次选中/设置的引用（供终端显示与 {@code /proc/tri/ref} 等非玩家读取）。 */
+    public static Pick lastPick(){
+        return lastPick;
+    }
+
+    /** 把任意路径规范成 Pick；无法识别具体实例时三类路径都退化为该路径本身。 */
+    public static Pick pickOf(String value){
+        if(value == null || value.isEmpty()) return null;
+        String v = TriTermFs.normalize(value);
         try{
-            if(value.startsWith("/dev/buildings/")){
-                Building b = TriTermFs.building(value);
+            if(v.startsWith("/world/buildings/") || v.startsWith("/dev/buildings/")){
+                String rest = v.startsWith("/world/buildings/")
+                    ? v.substring("/world/buildings/".length()) : v.substring("/dev/buildings/".length());
+                String coord = rest.split("/")[0];
+                Building b = TriTermFs.building("/dev/buildings/" + coord);
                 if(b != null){
-                    out.append("\n  building ").append(b.block.name)
-                       .append(" team=").append(b.team.name)
-                       .append(" health=").append(Math.round(b.health)).append('/').append(Math.round(b.maxHealth));
-                }
-            }else if(value.startsWith("/dev/units/")){
-                Unit u = TriTermFs.unit(value);
-                if(u != null){
-                    out.append("\n  unit ").append(u.type.name)
-                       .append(" team=").append(u.team.name)
-                       .append(" id=").append(u.id)
-                       .append(" health=").append(Math.round(u.health)).append('/').append(Math.round(u.maxHealth));
-                }
-            }else if(value.startsWith("/world/")){
-                String[] xy = value.substring("/world/".length()).split(",");
-                if(xy.length == 2){
-                    Tile t = TriTermFs.tile(Integer.parseInt(xy[0].trim()), Integer.parseInt(xy[1].trim()));
-                    if(t != null){
-                        out.append("\n  tile ").append(t.x).append(',').append(t.y)
-                           .append(" block=").append(t.block() == null ? "empty" : t.block().name);
-                    }
-                }
-            }else if(value.startsWith("/ui/")){
-                Element e = TriTermUiTree.resolve(value);
-                if(e != null){
-                    out.append("\n  ui ").append(TriTermUiTree.describe(e));
+                    return new Pick("building", "/world/buildings/" + rest, "/dev/buildings/" + rest,
+                        TriTermDev.definition(b.block));
                 }
             }
-        }catch(Exception ignored){
-            // 说明只是附加信息，引用路径本身仍然有效。
+            if(v.startsWith("/dev/units/") || v.startsWith("/world/units/")){
+                String rest = v.startsWith("/dev/units/")
+                    ? v.substring("/dev/units/".length()) : v.substring("/world/units/".length());
+                Unit u = TriTermFs.unit("/dev/units/" + rest);
+                String dev = u == null ? "" : TriTermDev.definition(u.type);
+                return new Pick("unit", v, "/dev/units/" + rest, dev);
+            }
+            if(v.startsWith("/ui/")){
+                Element e = TriTermUiTree.resolve(v);
+                return new Pick("ui", v, v, e == null ? "" : e.getClass().getName());
+            }
+            if(v.startsWith("/world/") && !v.startsWith("/worlds/")){
+                String[] parts = v.substring("/world/".length()).split("/");
+                int[] xy = TriTermFs.parseCoord(parts[0]);
+                Tile t = xy == null ? null : TriTermFs.tile(xy[0], xy[1]);
+                if(t != null){
+                    return new Pick("tile", v, v, TriTermDev.definition(t.block()));
+                }
+            }
+            if(v.startsWith("/content/")){
+                String[] parts = v.substring("/content/".length()).split("/");
+                if(parts.length >= 2){
+                    Object target = null;
+                    if("blocks".equals(parts[0])) target = Vars.content.block(parts[1]);
+                    else if("items".equals(parts[0])) target = Vars.content.item(parts[1]);
+                    else if("units".equals(parts[0])) target = Vars.content.unit(parts[1]);
+                    else if("liquids".equals(parts[0])) target = Vars.content.liquid(parts[1]);
+                    if(target != null) return new Pick("content", v, v, TriTermDev.definition(target));
+                }
+            }
+        }catch(Throwable ignored){
+            // 无法识别实例时退回纯路径。
         }
-        return out.toString();
+        return new Pick("file", v, v, "");
+    }
+
+    /** 供 {@code @} 命令打印的三行文案（第三行仅调试模式）。 */
+    public static String describe(String value){
+        if(value == null) return "@: no reference";
+        Pick p = pickOf(value);
+        return p.text(TriDebugMode.enabled());
     }
 
     /** 把 {@code Ctrl+Alt+左键} 的抓取处理器插到输入链最前；重复调用无副作用。 */
@@ -118,15 +184,15 @@ public final class TriTermRef{
         return processor != null && Core.input.getInputProcessors().contains(processor);
     }
 
-    /** 输入处理器抓到的引用，等待 {@link TriTerm#update()} 打印；没有则为 null。 */
-    public static String consumePending(){
-        String value = pending;
-        pending = null;
+    /** 输入处理器抓到的选中结果，等待 {@link TriTerm#update()} 打印；没有则为 null。 */
+    public static Pick consumePending(){
+        Pick value = pendingPick;
+        pendingPick = null;
         return value;
     }
 
     /** 按当前鼠标位置抓取引用。 */
-    public static String captureCursor(){
+    public static Pick captureCursor(){
         return captureAt(Core.input.mouseX(), Core.input.mouseY());
     }
 
@@ -137,7 +203,7 @@ public final class TriTermRef{
      * 菜单中任意 UI 都可抓取；游戏 HUD 抓可交互控件或 Label/Image 等叶子控件，避免普通容器干扰点选世界。
      * 点在 TriTerm 自身窗口上时返回 null，不抓取。
      */
-    public static String captureAt(int screenX, int screenY){
+    public static Pick captureAt(int screenX, int screenY){
         if(Core.scene == null) return null;
 
         Vec2 stage = Core.scene.screenToStageCoordinates(new Vec2(screenX, screenY));
@@ -155,7 +221,7 @@ public final class TriTermRef{
             boolean pickUi = uiPath != null && !uiPath.equals("/ui")
                 && (isMenu() || widget != null || isLeafWidget(hit));
             if(pickUi){
-                return setPath(uiPath);
+                return setPickPath(uiPath);
             }
         }
 
@@ -165,16 +231,21 @@ public final class TriTermRef{
             Tile tile = Vars.world.tileWorld(wx, wy);
             if(tile != null){
                 if(tile.build != null){
-                    return setPath("/dev/buildings/" + TriTermFs.pos(tile.build));
+                    return setPickPath("/world/buildings/" + TriTermFs.pos(tile.build));
                 }
                 Unit unit = nearestUnit(wx, wy);
                 if(unit != null){
-                    return setPath("/dev/units/" + unit.id);
+                    return setPickPath("/dev/units/" + unit.id);
                 }
-                return setPath("/world/" + tile.x + "," + tile.y);
+                return setPickPath("/world/" + tile.x + "," + tile.y);
             }
         }
         return null;
+    }
+
+    private static Pick setPickPath(String value){
+        String p = setPath(value);
+        return p == null ? null : lastPick;
     }
 
     /** 抢先消费组合键点击：原生 InputHandler 与场景 UI 都收不到这次按下/抬起。 */
@@ -185,7 +256,7 @@ public final class TriTermRef{
         @Override
         public boolean touchDown(int screenX, int screenY, int pointer, KeyCode button){
             if(pointer < 0 || pointer >= MAX_POINTERS) return false;
-            // 触发键与修饰键都来自原生 KeyBind（默认 Ctrl+Alt+左键），不支持修饰键的 Arc 上不会命中。
+            // 触发键与修饰键都来自原生 KeyBind（默认 Ctrl+Alt+鼠标左键），不支持修饰键的 Arc 上不会命中。
             if(!TriTermKeybinds.matches(TriTermKeybinds.pick, button)) return false;
             if(Core.scene != null){
                 Vec2 stage = Core.scene.screenToStageCoordinates(new Vec2(screenX, screenY));
@@ -196,8 +267,8 @@ public final class TriTermRef{
             }
             swallowed[pointer] = true;
             try{
-                String picked = captureAt(screenX, screenY);
-                if(picked != null) pending = picked;
+                Pick picked = captureAt(screenX, screenY);
+                if(picked != null) pendingPick = picked;
             }catch(Throwable t){
                 arc.util.Log.err("TriTerm pick failed", t);
             }

@@ -463,7 +463,7 @@ public class TriTermAcl{
         Target t = new Target();
         t.path = path;
         t.map = mapKey();
-        String p = TriTermFs.normalize(path);
+        String p = TriTermFs.alias(TriTermFs.normalize(path));
 
         if(!(p.equals("/dev/buildings") || p.startsWith("/dev/buildings/"))){
             t.error = "Operation not supported: ACL 只支持 /dev/buildings 及其视图";

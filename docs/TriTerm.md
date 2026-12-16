@@ -13,7 +13,7 @@ TriTerm 是挂在 Arc Scene 顶层的悬浮终端。它把游戏状态映射成 
 | `tri_term_backup` | `Ctrl+Alt+F8` | 打开/关闭终端（备份） |
 
 - **Ctrl+Alt+左键**由插到 `Core.input` 输入链最前的 `InputProcessor` **抢先消费**：判定命中后 `touchDown` / `touchUp` / `touchDragged` 都返回 `true`，原生 `InputHandler` 与 Scene 收不到这次点击，不会顺带放方块、选单位或点 HUD。点在 TriTerm 自身窗口上时不拦截，照常选中文本/滚动。
-- 抓取规则：把光标下的方块、单位、地图格或 UI 元素存为当前 `@` 引用；游戏内优先选择可交互控件或 Label/Image 等叶子控件，点在全屏容器上时回退到世界拾取。引用路径会显示在终端里。
+- 抓取规则：把光标下的方块、单位、地图格或 UI 元素存为当前 `@` 引用；游戏内优先选择可交互控件或 Label/Image 等叶子控件，点在全屏容器上时回退到世界拾取。选中后终端显示三行绝对路径（第 3 行仅调试模式）并把世界路径复制到剪贴板，详见第 11 节。
 - 顺序语义与原版一致：修饰键按“包含”匹配（`Ctrl+Alt+Shift+左键` 也算命中），在改键对话框里给某个绑定勾上**完全匹配**后，多按修饰键就不再触发。
 - 注意：若原版设置里启用了 `console`，`F8` 也会被原版控制台绑定捕获；此时按 `Ctrl+Alt+F8` 可能同时打开原版控制台。可把备份键改成 `F9` 等避开。
 - 输入框获得焦点时不会触发键盘热键；`Esc` 关闭窗口。
@@ -62,7 +62,8 @@ TriTerm 是挂在 Arc Scene 顶层的悬浮终端。它把游戏状态映射成 
 | `/mnt` | **默认存在、默认空**的挂载点；`mount /worlds/<名>` 把存档活化后挂到这里，`umount /mnt` 卸载 |
 | `/worlds/<名>/buildings/<x>,<y>` | 直读路径：首次读会提示 `yes` 活化并挂到 `/mnt`，随后自动重跑原命令；同一格叠多个建筑时依次为 `x,y`、`x,y#2`、`x,y#3` |
 | `/worlds/<名>/units/<类型>-<id>`、`/mnt/...` | 存档单位；`/mnt` 是同一份数据的挂载视图，属性结构与 `/dev/units` 相同，全部只读 |
-| `@` | 当前引用：`@` 等价于引用路径，`@/子路径` 在引用对象下继续寻址；可用 `@ -p` 只打印路径、`@ -c` 清除 |
+| `@` | 当前引用：`@` 等价于引用路径，`@/子路径` 在引用对象下继续寻址；可用 `@ -p` 只打印路径、`@ -c` 清除；选中的方块/单位/地块/UI 保存世界路径（`/world/buildings/<x,y>` 可直接读取） |
+| `/proc/tri/ref` | 最近一次选中的三行绝对路径（世界路径 / 实例根 / 开发路径），供非玩家读取 |
 | `/etc/{passwd,group,acl}` | 账号、组、扩展 ACL；除 ACL 由命令维护外均只读 |
 | `/home/<user>` | 家目录（`.trishrc`、用户脚本与输出） |
 | `/var/log/term.log`、`/var/log/journal` | 审计日志（约 2000 行） |
@@ -254,3 +255,32 @@ pacman -Syy    # 强制重写全部目标（即使版本一致）
 
 > 已取消“旁挂 trimods.zip”和“否（按存档内模组另起进程）”方案；存档模组信息只存在于
 > 原版 `.msav` 头与 tags 中。
+
+## 11. 选中的三行输出与三类绝对路径（v1.5）
+
+### Ctrl+Alt+左键的选中输出
+
+每次选中生成一个结构化的 `TriTermRef.Pick`（`kind`、`worldPath`、`vfsRoot`、`devPath`）：
+
+| 选中对象 | 第 1 行：世界路径 | 第 2 行：VFS 实例根 | 第 3 行：开发路径（仅调试模式） |
+|---|---|---|---|
+| 方块 | `/world/buildings/<x>,<y>` | `/dev/buildings/<x>,<y>` | `类#字段`，如 `triangle.content.TriFactory#BulletFactory` |
+| 单位 | `/dev/units/<id>` | `/dev/units/<id>` | 单位类型的 `类#字段` |
+| 地块 | `/world/<x>,<y>` | `/world/<x>,<y>` | 该格方块的 `类#字段`（空气为原版注册项） |
+| UI 元素 | `/ui/...` | `/ui/...` | 元素类全名（如 `arc.scene.ui.layout.Table`） |
+
+- 终端里逐行显示：第 1 行世界路径、第 2 行实例根、第 3 行开发路径；**第 3 行只在调试模式显示**。
+- 同时把**第 1 行世界路径复制到系统剪贴板**。
+- `@` 引用保存的路径就是世界路径（方块为 `/world/buildings/<x>,<y>`），因此 `@ -p`、`@` 与 `@/子路径` 都指向世界路径。
+- 非玩家读取：`TriTermRef.lastPick()` 返回完整 `Pick`（含 devPath）；终端只读文件 **`/proc/tri/ref`** 始终输出三行（含开发路径，不受调试模式门控）。
+
+### 三类绝对路径都可直接读取
+
+| 路径 | 说明 |
+|---|---|
+| `/world/buildings/<x>,<y>[/...]` | 世界路径别名，读写/ACL 与 `/dev/buildings/<x>,<y>[...]` 等价（`/world/units/<id>` 同理对应 `/dev/units/<id>`） |
+| `/dev/buildings/<x>,<y>`、`/dev/units/<id>`、`/ui/...` | 原有实例根，不变 |
+| `pkg.Class#field[/prop]` | 模组开发环境路径：指向该类的静态字段；字段值为内容原型时列出/读取 `TriTermProperty` 属性（与 `/content/...` 相同）；单独的类节点列出其 Content 静态字段；也接受 `pkg.Class/field`。开发路径对所有用户只读 |
+
+- 开发路径定位：扫描原版 `mindustry.content.{Blocks,Items,Liquids,UnitTypes,StatusEffects}` 与所有已加载模组 jar 的静态 Content 字段，把内容对象反向映射为 `类#字段`；找不到时退回运行期类全名。
+- 开发路径没有前导 `/`（识别为 `小写包名.类名[#字段][/子路径]` 且类可加载）；`ls`/`cat`/`stat`/`grep` 与 `@` 均可用。
