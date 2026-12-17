@@ -60,6 +60,7 @@ import mindustry.world.blocks.ConstructBlock;
 import mindustry.world.blocks.production.GenericCrafter;
 import mindustry.world.draw.DrawBlock;
 import mindustry.world.draw.DrawDefault;
+import triangle.black.TriDraw.TriDrawChain;
 import triangle.black.TriSetting;
 
 /**
@@ -709,11 +710,6 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
             // 单层建造时间 × 层数；基础工厂尚未初始化时用变体自己算出的单层时间。
             float single = baseFactory.buildTime >= 0f ? baseFactory.buildTime : buildTime;
             buildTime = single * layerCount;
-            // 兜底：若基础工厂在变体之后才 load()，这里补取它包装后的相位链，
-            // 避免变体停留在包装前的旧 DrawMulti 上。
-            if(baseFactory.drawer instanceof triangle.black.TriDraw.TriDrawChain){
-                drawer = baseFactory.drawer;
-            }
         }
     }
 
@@ -731,6 +727,12 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
             region = baseFactory.region;
             fullIcon = baseFactory.fullIcon;
             uiIcon = baseFactory.uiIcon;
+
+            // 每个堆叠变体使用独立的包装链，不向基础工厂共享的相位链追加推进器层，
+            // 避免基础 MRF 也显示推进器。
+            StackedThrusterLayer thrusters = new StackedThrusterLayer(baseFactory.name);
+            thrusters.load(this);
+            drawer = new TriDrawChain(baseFactory.drawer).add(thrusters);
         }
     }
 
