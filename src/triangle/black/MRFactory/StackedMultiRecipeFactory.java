@@ -62,6 +62,7 @@ import mindustry.world.draw.DrawBlock;
 import mindustry.world.draw.DrawDefault;
 import triangle.black.TriDraw.TriDrawChain;
 import triangle.black.TriSetting;
+import triangle.content.TriItems;
 
 /**
  * 固定层数的多配方工厂方块。
@@ -71,6 +72,9 @@ import triangle.black.TriSetting;
  * 容量、生产线程数和配置面板数在方块属性中静态确定。
  */
 public class StackedMultiRecipeFactory extends MultiRecipeFactory{
+
+    /** 每次堆叠建造固定追加的铝需求数量；不随层数倍增。 */
+    public static final int stackAlCost = 30;
 
     /** 基础工厂 -> 全部堆叠变体。 */
     private static final ObjectMap<MultiRecipeFactory, Seq<StackedMultiRecipeFactory>> variants = new ObjectMap<>();
@@ -563,6 +567,20 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
         return block instanceof MultiRecipeFactory ? 1 : 0;
     }
 
+    /**
+     * 生成堆叠变体独立的建造需求表：复制基础需求并追加固定数量的铝。
+     * 新数组与其中的 ItemStack 均为独立实例，后续覆盖列表项目不会影响基础工厂。
+     */
+    public static ItemStack[] stackRequirements(MultiRecipeFactory base){
+        ItemStack[] src = base.requirements == null ? ItemStack.empty : base.requirements;
+        ItemStack[] out = new ItemStack[src.length + 1];
+        for(int i = 0; i < src.length; i++){
+            out[i] = src[i].copy();
+        }
+        out[src.length] = new ItemStack(TriItems.Al, stackAlCost);
+        return out;
+    }
+
     private void copyBase(MultiRecipeFactory base){
         size = base.size;
         health = base.health;
@@ -571,7 +589,7 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
         buildTime = base.buildTime >= 0f ? base.buildTime * layerCount : base.buildTime;
         itemCapacity = base.itemCapacity * layerCount;
         liquidCapacity = base.liquidCapacity * layerCount;
-        requirements = base.requirements;
+        requirements = stackRequirements(base);
         category = base.category;
         // 不能设为 hidden：原版 validPlace 会拒绝不可放置方块。
         // placeablePlayer 必须为 true：原版 PlacementFragment.unlocked() 会检查该字段，
