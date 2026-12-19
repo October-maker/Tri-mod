@@ -61,6 +61,7 @@ import mindustry.world.blocks.production.GenericCrafter;
 import mindustry.world.draw.DrawBlock;
 import mindustry.world.draw.DrawDefault;
 import triangle.black.TriDraw.TriDrawChain;
+import triangle.black.TriDraw.TriDrawLayer;
 import triangle.black.TriSetting;
 import triangle.content.TriItems;
 
@@ -746,11 +747,24 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
             fullIcon = baseFactory.fullIcon;
             uiIcon = baseFactory.uiIcon;
 
-            // 每个堆叠变体使用独立的包装链，不向基础工厂共享的相位链追加推进器层，
-            // 避免基础 MRF 也显示推进器。
+            // 每个堆叠变体使用独立的相位链，不向基础工厂共享链追加层。
+            // 摊平基础链并重新挂状态层，使状态色块位于变体链的 OVERLAY 相位
             StackedThrusterLayer thrusters = new StackedThrusterLayer(baseFactory.name);
             thrusters.load(this);
-            drawer = new TriDrawChain(baseFactory.drawer).add(thrusters);
+            TriDrawChain baseChain = TriDrawChain.of(baseFactory.drawer);
+            TriDrawChain variantChain = new TriDrawChain();
+            for(DrawBlock baseBlock : baseChain.blocks){
+                variantChain.add(baseBlock);
+            }
+            for(TriDrawLayer layer : baseChain.layers){
+                if(layer instanceof RecipeStateLayer) continue;
+                variantChain.add(layer);
+            }
+            variantChain.add(thrusters);
+            if(useStateOverlay){
+                variantChain.add(new RecipeStateLayer());
+            }
+            drawer = variantChain;
         }
     }
 

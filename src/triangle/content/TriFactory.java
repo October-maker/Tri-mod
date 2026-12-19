@@ -527,7 +527,7 @@ public class TriFactory {
         StackedMultiRecipeFactory.registerVariants(liquidFillingMachine);
         StackedMultiRecipeFactory.registerVariants(liquidPourer);
 
-        // ① 晶圆制备厂（3×3）：3 秒一批，1 根硅棒 → 12 片晶圆（0.333 棒/s、4 片/s）。
+        //晶圆制备厂（3×3）：3 秒一批，1 根硅棒 → 12 片晶圆（0.333 棒/s、4 片/s）。
         waferFabricationPlant = new MultiRecipeFactory("waferFabricationPlant"){{
             size = 3;
             health = 160;
@@ -561,7 +561,7 @@ public class TriFactory {
             }});
         }};
 
-        // ② 光刻集成厂（5×5）：3 秒一批，4 片晶圆 → 6 颗芯片（1.333 片/s、2 颗/s），整链决速步。
+        //光刻集成厂（5×5）：3 秒一批，4 片晶圆 → 6 颗芯片（1.333 片/s、2 颗/s）
         lithographyFab = new MultiRecipeFactory("lithographyFab"){{
             size = 5;
             health = 320;
@@ -590,8 +590,8 @@ public class TriFactory {
                 inputItem.add(new ItemStack(TriItems.PE, 4));
                 inputItem.add(new ItemStack(TriItems.Cu, 6));
                 // 液体按每秒流量计：氯气 0.0667/s、硫酸 0.0333/s
-                inputLiquid.add(new LiquidStack(TriLiquids.Cl, 0.0667f));
-                inputLiquid.add(new LiquidStack(TriLiquids.H2SO4, 0.0333f));
+                inputLiquid.add(new LiquidStack(TriLiquids.Cl, 0.06f));
+                inputLiquid.add(new LiquidStack(TriLiquids.H2SO4, 0.03f));
                 outputItem.add(new ItemStack(TriItems.chip4004, 6));
                 craftTime = 180f;
                 powerUse = 18f;
