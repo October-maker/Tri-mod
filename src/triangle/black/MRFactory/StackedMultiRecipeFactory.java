@@ -751,6 +751,8 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
             // 摊平基础链并重新挂状态层，使状态色块位于变体链的 OVERLAY 相位
             StackedThrusterLayer thrusters = new StackedThrusterLayer(baseFactory.name);
             thrusters.load(this);
+            StackedThrusterUnderLayer underThrusters = new StackedThrusterUnderLayer(baseFactory.name);
+            underThrusters.load(this);
             TriDrawChain baseChain = TriDrawChain.of(baseFactory.drawer);
             TriDrawChain variantChain = new TriDrawChain();
             for(DrawBlock baseBlock : baseChain.blocks){
@@ -760,6 +762,7 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
                 if(layer instanceof RecipeStateLayer) continue;
                 variantChain.add(layer);
             }
+            variantChain.add(underThrusters);
             variantChain.add(thrusters);
             if(useStateOverlay){
                 variantChain.add(new RecipeStateLayer());

@@ -106,6 +106,19 @@ public final class SubfloorRules{
         return hasFullFoundation(team, x, y, upper);
     }
 
+    /**
+     * 放置虚影/计划的有效性：与原版 InputHandler.validPlace 组合使用。
+     * 当放置位置与底层相交但不完整时视为不可建造；若当前批次（如注入过底层的蓝图预览）
+     * 已为所有缺失格排入底层计划，则允许上层计划保持可预览/可入队，由 SubfloorPlanner 暂存到基座完工。
+     */
+    public static boolean foundationAllowsPlacement(Team team, int x, int y, Block block, Iterable<mindustry.entities.units.BuildPlan> pendingPlans){
+        if(team == null || block == null || block.isFloor() || block.isOverlay()) return true;
+        if(isUnderlay(block)) return true;
+        if(!intersectsFoundation(x, y, block)) return true;
+        if(hasFullFoundation(team, x, y, block)) return true;
+        return pendingPlans != null && SubfloorBlueprint.hasPendingUnderlayFor(pendingPlans, team, x, y, block);
+    }
+
     /** 检查锚点 x,y 对应的原版足迹内没有其他非法上建筑（补铺用：允许该足迹当前的上方建筑）。 */
     public static boolean canHostBuilding(Team team, int x, int y, Block replacing){
         if(Vars.world == null || replacing == null || !inWorldFootprint(x, y, replacing)) return false;

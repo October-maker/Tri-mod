@@ -30,7 +30,8 @@ public final class SubfloorPlanner{
         handleRetrofitClick();
         enforcePlayerPlans();
 
-        // 光标悬停在已建建筑上且手持底层时，持续提示；具体绘制在 SubfloorRenderer。
+        // 手持底层的补铺/阻挡/资源不足提示与上层方块的“不完整的支撑”提示，
+        // 均由 SubfloorRenderer 在虚影悬停/拖放预览期间逐帧绘制；这里只处理点击执行与计划兜底。
     }
 
     private static void handleRetrofitClick(){
@@ -48,19 +49,11 @@ public final class SubfloorPlanner{
         if(target.team != team) return;
 
         int missing = countMissing(target, team);
-        if(missing <= 0){
-            placeHint(target, true, "subfloor.toast.alreadyFoundation");
-            return;
-        }
-        if(!canRetrofit(target, team)){
-            placeHint(target, false, "subfloor.toast.retrofitBlocked");
-            return;
-        }
-        if(performRetrofit(target, team)){
-            placeHint(target, true, "subfloor.toast.retrofitDone", missing);
-        }else{
-            placeHint(target, false, "subfloor.toast.noResources");
-        }
+        if(missing <= 0) return;
+        if(!canRetrofit(target, team)) return;
+        if(SubfloorSystem.jobForBuilding(target) != null) return;
+        if(!canAffordCost(team, TriLogistics.subfloorDuct.requirements, missing)) return;
+        SubfloorSystem.requestRetrofit(target, team);
     }
 
     private static void enforcePlayerPlans(){
@@ -89,12 +82,15 @@ public final class SubfloorPlanner{
                     continue;
                 }
 
-                // 蓝图/手动计划落在已有建筑上：转成事后补铺。
+                // 蓝图/手动计划落在已有建筑上：转成事后补铺的单个建造任务。
                 Building target = tile.build;
                 if(target != null && !SubfloorRules.isUnderlay(target.block) && !(target instanceof ConstructBuild)){
                     plans.removeIndex(i);
-                    if(target.team == team && canRetrofit(target, team)){
-                        performRetrofit(target, team);
+                    if(target.team == team && SubfloorSystem.jobForBuilding(target) == null && canRetrofit(target, team)){
+                        int missing = countMissing(target, team);
+                        if(missing > 0 && canAffordCost(team, TriLogistics.subfloorDuct.requirements, missing)){
+                            SubfloorSystem.requestRetrofit(target, team);
+                        }
                     }
                 }
                 continue;
@@ -159,43 +155,11 @@ public final class SubfloorPlanner{
         return true;
     }
 
-    /** 直接为 target 的整个 N×N 足迹补齐底层；只对缺失格收费，不打断上方建筑。 */
-    public static boolean performRetrofit(Building target, Team team){
-        if(!canRetrofit(target, team)) return false;
-        int missing = countMissing(target, team);
-        if(missing <= 0) return true;
-
-        ItemStack[] req = TriLogistics.subfloorDuct.requirements;
-        if(!consumeCost(team, req, missing)) return false;
-
-        SubfloorLayer layer = SubfloorLayer.current;
-        int bx = target.tileX(), by = target.tileY();
-        int minX = SubfloorRules.footprintMinX(bx, target.block);
-        int maxX = SubfloorRules.footprintMaxX(bx, target.block);
-        int minY = SubfloorRules.footprintMinY(by, target.block);
-        int maxY = SubfloorRules.footprintMaxY(by, target.block);
-        for(int x = minX; x <= maxX; x++){
-            for(int y = minY; y <= maxY; y++){
-                if(layer.get(x, y) != null) continue;
-                Tile tile = Vars.world.tile(x, y);
-                if(tile == null) continue;
-                boolean resource = SubfloorRules.isResourceTile(tile);
-                SubfloorCell cell = layer.addCell(x, y, team, resource);
-                cell.originalOverlay = SubfloorLayer.normalizeOverlay(tile.overlay());
-                SubfloorSystem.coverCell(cell, tile, target.block, bx, by);
-            }
-        }
-        // 整个 N×N 足迹统一登记为已覆盖，已有格/新补格都挂到同一上方建筑下。
-        SubfloorSystem.finishCover(target.block, bx, by, team);
-        SubfloorSystem.rebindAllShells();
-        SubfloorSystem.markDirty();
-        return true;
-    }
-
-    public static boolean consumeCost(Team team, ItemStack[] requirements, int multiplier){
+    /** 是否有任意核心能一次性支付 multiplier 份造价（不实际扣除，用于放置预览文字与发起施工请求）。 */
+    public static boolean canAffordCost(Team team, ItemStack[] requirements, int multiplier){
         if(requirements == null || multiplier <= 0) return true;
         if(Vars.state != null && Vars.state.rules.infiniteResources) return true;
-        if(Vars.state == null || Vars.state.teams == null) return false;
+        if(Vars.state == null || Vars.state.teams == null || team == null) return false;
         var cores = Vars.state.teams.cores(team);
         for(var core : cores){
             if(core == null || core.items == null) continue;
@@ -207,13 +171,7 @@ public final class SubfloorPlanner{
                     break;
                 }
             }
-            if(ok){
-                for(ItemStack stack : requirements){
-                    if(stack == null || stack.item == null) continue;
-                    core.items.remove(stack.item, stack.amount * multiplier);
-                }
-                return true;
-            }
+            if(ok) return true;
         }
         return false;
     }

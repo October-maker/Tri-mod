@@ -112,7 +112,7 @@ public final class SubfloorBlueprint{
     }
 
     /** 队列中是否已为 footprint 的所有缺失格排入底层计划（含已开工但尚未完工的外壳工地）。 */
-    public static boolean hasPendingUnderlayFor(Queue<BuildPlan> plans, Team team, int x, int y, Block upper){
+    public static boolean hasPendingUnderlayFor(Iterable<BuildPlan> plans, Team team, int x, int y, Block upper){
         SubfloorLayer layer = SubfloorLayer.current;
         if(layer == null || plans == null || upper == null) return false;
         boolean anyMissing = false;
@@ -127,6 +127,7 @@ public final class SubfloorBlueprint{
                 }
                 anyMissing = true;
                 if(underlaySite(Vars.world.tile(cx, cy))) continue;
+                if(layer.hasActiveJobCovering(team, cx, cy)) continue;
                 boolean found = false;
                 for(BuildPlan p : plans){
                     if(p != null && !p.breaking && SubfloorRules.isUnderlay(p.block) && p.x == cx && p.y == cy){

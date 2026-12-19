@@ -23,9 +23,27 @@ public class SubfloorLayer{
     public final Seq<SubfloorCell> all = new Seq<>();
     public final IntMap<SubfloorComponent> components = new IntMap<>();
     public int nextComponentId = 1;
+    /** 正在进行的补铺支撑结构施工任务，按上方建筑锚点格打包值索引。 */
+    public final IntMap<SubfloorRetrofitJob> jobs = new IntMap<>();
+    public int nextJobId = 1;
 
     public IntMap<SubfloorCell> rawCells(){
         return cells;
+    }
+
+    public SubfloorRetrofitJob jobAt(int ox, int oy){
+        return jobs.get(Point2.pack(ox, oy));
+    }
+
+    /** 指定格是否由某个同队施工任务覆盖（用于蓝图/计划等待判断）。 */
+    public boolean hasActiveJobCovering(Team team, int x, int y){
+        if(jobs.size == 0) return false;
+        for(IntMap.Entry<SubfloorRetrofitJob> e : jobs.entries()){
+            SubfloorRetrofitJob job = e.value;
+            if(job == null || job.team != team) continue;
+            if(x >= job.minX && x <= job.maxX && y >= job.minY && y <= job.maxY) return true;
+        }
+        return false;
     }
 
     public SubfloorCell get(int x, int y){
@@ -221,7 +239,9 @@ public class SubfloorLayer{
         cells.clear();
         all.clear();
         components.clear();
+        jobs.clear();
         nextComponentId = 1;
+        nextJobId = 1;
     }
 
     /** 重新计算全部分量（读档/外部修改后使用）。 */

@@ -1,21 +1,30 @@
 package triangle.black.Subfloor;
 
 import arc.Events;
+import arc.math.geom.Point2;
+import arc.struct.IntMap;
 import arc.struct.ObjectSet;
 import arc.struct.Seq;
 import arc.util.Log;
 import arc.util.Time;
+import arc.util.io.Reads;
+import arc.util.io.Writes;
 import mindustry.Vars;
 import mindustry.content.Blocks;
 import mindustry.core.GameState;
 import mindustry.game.EventType;
 import mindustry.game.Team;
 import mindustry.gen.Building;
+import mindustry.gen.Groups;
+import mindustry.gen.Sounds;
+import mindustry.gen.Unit;
 import mindustry.io.SaveFileReader;
 import mindustry.io.SaveVersion;
+import mindustry.net.Net;
 import mindustry.net.NetConnection;
 import mindustry.net.Packet;
 import mindustry.type.Item;
+import mindustry.type.ItemStack;
 import mindustry.type.Liquid;
 import mindustry.world.Block;
 import mindustry.world.Tile;
@@ -26,7 +35,9 @@ import mindustry.world.blocks.production.GenericCrafter;
 import mindustry.world.blocks.production.Pump;
 import mindustry.world.blocks.production.SolidPump;
 import mindustry.world.blocks.storage.StorageBlock;
+import mindustry.world.blocks.storage.CoreBlock.CoreBuild;
 import mindustry.world.modules.ItemModule;
+import triangle.content.TriLogistics;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -74,11 +85,15 @@ public final class SubfloorSystem{
 
             @Override
             public boolean shouldWrite(){
-                return SubfloorLayer.current != null && SubfloorLayer.current.size() > 0;
+                return SubfloorLayer.current != null && (SubfloorLayer.current.size() > 0 || SubfloorLayer.current.jobs.size > 0);
             }
         });
 
-        Events.on(EventType.WorldLoadEvent.class, e -> onWorldLoad());
+        Events.on(EventType.ClientLoadEvent.class, e -> SubfloorInput.install());
+        Events.on(EventType.WorldLoadEvent.class, e -> {
+            SubfloorInput.install();
+            onWorldLoad();
+        });
         Events.on(EventType.ResetEvent.class, e -> onReset());
         Events.on(EventType.BlockBuildBeginEvent.class, e -> {
             if(!e.breaking && e.tile != null && e.tile.build instanceof ConstructBuild cb){
@@ -96,7 +111,8 @@ public final class SubfloorSystem{
     private static void ensureNetwork(){
         if(networkInit || Vars.net == null) return;
         try{
-            mindustry.net.Net.registerPacket(SubfloorSyncPacket::new);
+            Net.registerPacket(SubfloorSyncPacket::new);
+            Net.registerPacket(SubfloorRequestPacket::new);
             Vars.net.handleClient(SubfloorSyncPacket.class, p -> applySnapshotBytes(p.payload));
             Vars.net.handleServer(SubfloorSyncPacket.class, (con, p) -> {
                 if(p.request){
@@ -109,6 +125,14 @@ public final class SubfloorSystem{
                     }
                 }else if(p.payload != null && p.payload.length > 0){
                     // 客户端只汇报状态，不信任客户端覆盖服务端库存。
+                }
+            });
+            Vars.net.handleClient(SubfloorRequestPacket.class, p -> {});
+            Vars.net.handleServer(SubfloorRequestPacket.class, (con, p) -> {
+                try{
+                    handleRetrofitRequest(Team.get(p.teamId), p.x, p.y, p.unitId);
+                }catch(Throwable t){
+                    Log.err("[Subfloor] retrofit request failed", t);
                 }
             });
             networkInit = true;
@@ -183,10 +207,17 @@ public final class SubfloorSystem{
 
         reconcile();
 
+        boolean client = Vars.net != null && Vars.net.active() && Vars.net.client();
+        if(client){
+            enforceJobsDisabled();
+        }else{
+            reconcileJobs();
+            updateRetrofitJobs();
+        }
+
         SubfloorPlanner.update();
         SubfloorBlueprint.update();
 
-        boolean client = Vars.net != null && Vars.net.active() && Vars.net.client();
         if(!client){
             transferAccumulator += Time.delta;
             if(transferAccumulator >= SubfloorRules.transferInterval){
@@ -210,6 +241,231 @@ public final class SubfloorSystem{
                 }
             }
         }
+    }
+
+    // ---------------------------------------------------------------------
+    // 事后补铺：单个建造请求 / 单个施工任务
+    // ---------------------------------------------------------------------
+
+    public static SubfloorRetrofitJob jobForBuilding(Building target){
+        if(target == null || SubfloorLayer.current == null) return null;
+        return SubfloorLayer.current.jobAt(target.tileX(), target.tileY());
+    }
+
+    /**
+     * 发起一次补铺支撑结构的建造请求。
+     * 单机直接交给本地施工任务；联机时从客户端发送请求包，由服务端校验并创建任务。
+     */
+    public static void requestRetrofit(Building target, Team team){
+        if(target == null || team == null || Vars.state == null || !Vars.state.isGame()) return;
+        int ox = target.tileX(), oy = target.tileY();
+        Unit requester = Vars.player != null ? Vars.player.unit() : null;
+        int unitId = requester == null ? -1 : requester.id;
+        if(Vars.net != null && Vars.net.active() && Vars.net.client()){
+            Vars.net.send(new SubfloorRequestPacket(ox, oy, team.id, unitId), true);
+        }else{
+            handleRetrofitRequest(team, ox, oy, unitId);
+        }
+    }
+
+    /** 服务端处理补铺请求：把整个 N×N 支撑方阵登记为一个施工任务，并禁用上方建筑。 */
+    public static void handleRetrofitRequest(Team team, int ox, int oy, int builderUnitId){
+        if(Vars.state == null || !Vars.state.isGame() || Vars.world == null || SubfloorLayer.current == null || team == null) return;
+        SubfloorLayer layer = SubfloorLayer.current;
+        Building target = Vars.world.build(ox, oy);
+        if(target == null || target.team != team || target.block == null) return;
+        if(SubfloorRules.isUnderlay(target.block) || target instanceof ConstructBuild) return;
+        if(layer.jobAt(ox, oy) != null) return;
+        int missing = SubfloorPlanner.countMissing(target, team);
+        if(missing <= 0) return;
+        if(!SubfloorPlanner.canRetrofit(target, team)) return;
+        if(!SubfloorPlanner.canAffordCost(team, TriLogistics.subfloorDuct.requirements, missing)) return;
+        SubfloorRetrofitJob job = SubfloorRetrofitJob.create(layer.nextJobId++, ox, oy, team, target.block, missing, builderUnitId, target.enabled);
+        layer.jobs.put(Point2.pack(ox, oy), job);
+        target.enabled = false;
+        markDirty();
+    }
+
+    private static void enforceJobsDisabled(){
+        SubfloorLayer layer = SubfloorLayer.current;
+        if(layer == null || Vars.world == null || layer.jobs.size == 0) return;
+        for(IntMap.Entry<SubfloorRetrofitJob> e : layer.jobs.entries()){
+            SubfloorRetrofitJob job = e.value;
+            if(job == null) continue;
+            Building target = Vars.world.build(job.ox, job.oy);
+            if(target != null && target.team == job.team && target.block == job.upperBlock){
+                target.enabled = false;
+            }
+        }
+    }
+
+    /** 服务端每帧核对施工任务：目标失效则取消并退款；目标仍在则保持禁用。 */
+    private static void reconcileJobs(){
+        SubfloorLayer layer = SubfloorLayer.current;
+        if(layer == null || Vars.world == null || layer.jobs.size == 0) return;
+        Seq<SubfloorRetrofitJob> cancel = new Seq<>();
+        Seq<SubfloorRetrofitJob> alreadyDone = new Seq<>();
+        for(IntMap.Entry<SubfloorRetrofitJob> e : layer.jobs.entries()){
+            SubfloorRetrofitJob job = e.value;
+            if(job == null) continue;
+            Building target = Vars.world.build(job.ox, job.oy);
+            if(target == null || target.team != job.team || target.block != job.upperBlock || target instanceof ConstructBuild){
+                cancel.add(job);
+                continue;
+            }
+            if(!SubfloorPlanner.canRetrofit(target, job.team)){
+                cancel.add(job);
+                continue;
+            }
+            if(SubfloorPlanner.countMissing(target, job.team) == 0){
+                alreadyDone.add(job);
+                continue;
+            }
+            target.enabled = false;
+        }
+        for(int i = 0; i < alreadyDone.size; i++){
+            SubfloorRetrofitJob job = alreadyDone.get(i);
+            if(layer.jobs.get(Point2.pack(job.ox, job.oy)) != job) continue;
+            layer.jobs.remove(Point2.pack(job.ox, job.oy));
+            Building target = Vars.world.build(job.ox, job.oy);
+            if(target != null && target.block == job.upperBlock && target.team == job.team){
+                target.enabled = job.prevEnabled;
+            }
+            markDirty();
+        }
+        for(int i = 0; i < cancel.size; i++){
+            cancelJob(cancel.get(i));
+        }
+    }
+
+    /** 按原版建造速度公式，用玩家/同队建造单位推进所有补铺施工任务。 */
+    private static void updateRetrofitJobs(){
+        SubfloorLayer layer = SubfloorLayer.current;
+        if(layer == null || Vars.world == null || layer.jobs.size == 0) return;
+        java.util.ArrayList<SubfloorRetrofitJob> list = new java.util.ArrayList<>();
+        for(IntMap.Entry<SubfloorRetrofitJob> e : layer.jobs.entries()){
+            if(e.value != null) list.add(e.value);
+        }
+        list.sort((a, b) -> Integer.compare(a.id, b.id));
+        ObjectSet<Unit> busy = new ObjectSet<>();
+        for(int i = 0; i < list.size(); i++){
+            SubfloorRetrofitJob job = list.get(i);
+            if(layer.jobAt(job.ox, job.oy) != job) continue;
+            // 必须有一台真实的建造单位（玩家单位或同队建造机）在目标建造范围内才会施工。
+            Unit builder = resolveBuilder(job, busy);
+            if(builder == null) continue;
+            CoreBuild core = builder.core();
+            if(core == null) continue;
+            // 与 BuilderComp/UnitEntity 一致：ls = 1/buildCost * buildSpeed * 倍率 * 规则倍率，按 Time.delta 推进。
+            float amount = (1f / job.buildCost) * builder.type.buildSpeed * builder.buildSpeedMultiplier * Vars.state.rules.buildSpeed(builder.team) * Time.delta;
+            if(amount <= 0f) continue;
+            busy.add(builder);
+            if(!Vars.headless && Vars.control != null && Vars.control.sound != null){
+                Tile soundTile = Vars.world.tile(job.ox, job.oy);
+                if(soundTile != null) Vars.control.sound.loop(Sounds.loopBuild, soundTile, 1.3f);
+            }
+            boolean done = job.construct(builder, core, amount);
+            markDirty();
+            if(done){
+                finishRetrofitJob(job);
+            }
+        }
+    }
+
+    private static Unit findUnitById(int id){
+        if(id < 0) return null;
+        for(Unit u : Groups.unit){
+            if(u != null && u.id == id) return u;
+        }
+        return null;
+    }
+
+    private static float builderRange(Unit u){
+        return Vars.state.rules.infiniteResources ? Float.MAX_VALUE : u.type.buildRange;
+    }
+
+    private static boolean inBuilderRange(Unit u, SubfloorRetrofitJob job){
+        float wx = job.ox * Vars.tilesize + job.upperBlock.offset;
+        float wy = job.oy * Vars.tilesize + job.upperBlock.offset;
+        return u.within(wx, wy, builderRange(u));
+    }
+
+    private static boolean usableBuilder(Unit u, SubfloorRetrofitJob job, ObjectSet<Unit> busy){
+        if(u == null || u.dead() || busy.contains(u) || u.team != job.team || u.type == null) return false;
+        if(u.type.buildSpeed <= 0f || u.buildSpeedMultiplier <= 0f) return false;
+        return inBuilderRange(u, job);
+    }
+
+    private static Unit resolveBuilder(SubfloorRetrofitJob job, ObjectSet<Unit> busy){
+        Unit preferred = findUnitById(job.builderUnitId);
+        if(usableBuilder(preferred, job, busy)) return preferred;
+        Unit playerUnit = Vars.player != null ? Vars.player.unit() : null;
+        if(usableBuilder(playerUnit, job, busy)) return playerUnit;
+        // 服务端/玩家不在场时：使用范围内最近的同队建造机（例如指挥/待命的建造单位）。
+        float wx = job.ox * Vars.tilesize + job.upperBlock.offset;
+        float wy = job.oy * Vars.tilesize + job.upperBlock.offset;
+        Unit best = null;
+        float bestDst = Float.MAX_VALUE;
+        for(Unit u : Groups.unit){
+            if(!usableBuilder(u, job, busy)) continue;
+            float dst = u.dst2(wx, wy);
+            if(dst < bestDst){
+                best = u;
+                bestDst = dst;
+            }
+        }
+        return best;
+    }
+
+    /** 进度达到 100%：一次性把整个支撑方阵登记为被覆盖底层，并恢复上方建筑。 */
+    public static void finishRetrofitJob(SubfloorRetrofitJob job){
+        SubfloorLayer layer = SubfloorLayer.current;
+        if(layer == null || Vars.world == null || job == null) return;
+        Building target = Vars.world.build(job.ox, job.oy);
+        if(target == null || target.team != job.team || target.block != job.upperBlock || target instanceof ConstructBuild){
+            cancelJob(job);
+            return;
+        }
+        if(!SubfloorPlanner.canRetrofit(target, job.team)){
+            cancelJob(job);
+            return;
+        }
+        Team team = job.team;
+        int bx = job.ox, by = job.oy;
+        for(int x = job.minX; x <= job.maxX; x++){
+            for(int y = job.minY; y <= job.maxY; y++){
+                if(layer.get(x, y) != null) continue;
+                Tile tile = Vars.world.tile(x, y);
+                if(tile == null) continue;
+                boolean resource = SubfloorRules.isResourceTile(tile);
+                SubfloorCell cell = layer.addCell(x, y, team, resource);
+                cell.originalOverlay = SubfloorLayer.normalizeOverlay(tile.overlay());
+                coverCell(cell, tile, job.upperBlock, bx, by);
+            }
+        }
+        // 整个 N×N 足迹统一登记为已覆盖，已有格/新补格都挂到同一上方建筑下。
+        finishCover(job.upperBlock, bx, by, team);
+        rebindAllShells();
+        layer.jobs.remove(Point2.pack(bx, by));
+        target.enabled = job.prevEnabled;
+        markDirty();
+    }
+
+    private static void cancelJob(SubfloorRetrofitJob job){
+        SubfloorLayer layer = SubfloorLayer.current;
+        if(layer == null || job == null) return;
+        layer.jobs.remove(Point2.pack(job.ox, job.oy));
+        if(Vars.world != null){
+            Building target = Vars.world.build(job.ox, job.oy);
+            if(target != null && target.block == job.upperBlock && target.team == job.team){
+                target.enabled = job.prevEnabled;
+            }
+        }
+        if(Vars.state != null && Vars.state.teams != null){
+            var cores = Vars.state.teams.cores(job.team);
+            if(cores.size > 0) job.refundConsumed(cores.first());
+        }
+        markDirty();
     }
 
     // ---------------------------------------------------------------------
@@ -519,6 +775,7 @@ public final class SubfloorSystem{
             if(tile == null || tile.build == null) continue;
             Building b = tile.build;
             if(b instanceof SubfloorDuct.SubfloorShellBuild || b instanceof ConstructBuild) continue;
+            if(!b.enabled) continue;
             if(b.block == null || b.block == Blocks.air) continue;
             if(cell.upperBlock != null && b.block != cell.upperBlock) continue;
             if(endpointSet.add(b)) endpoints.add(b);
@@ -688,7 +945,7 @@ public final class SubfloorSystem{
     private static boolean hasConsumerDemandItem(Seq<Building> endpoints, Item item, Building source){
         for(int ei = 0; ei < endpoints.size; ei++){
             Building b = endpoints.get(ei);
-            if(isStorage(b) || b.items == null) continue;
+            if(!b.enabled || isStorage(b) || b.items == null) continue;
             if(wantsItem(b, item) && b.acceptItem(source, item) && b.getMaximumAccepted(item) - b.items.get(item) > 0) return true;
         }
         return false;
@@ -697,7 +954,7 @@ public final class SubfloorSystem{
     private static boolean hasConsumerDemandLiquid(Seq<Building> endpoints, Liquid liquid, Building source){
         for(int ei = 0; ei < endpoints.size; ei++){
             Building b = endpoints.get(ei);
-            if(isStorage(b) || b.liquids == null) continue;
+            if(!b.enabled || isStorage(b) || b.liquids == null) continue;
             float room = b.block.liquidCapacity - b.liquids.get(liquid);
             if(room > 0.0001f && wantsLiquid(b, liquid) && b.acceptLiquid(source, liquid)) return true;
         }
@@ -709,9 +966,21 @@ public final class SubfloorSystem{
     // ---------------------------------------------------------------------
 
     static class Snapshot{
-        int nextCompId;
+        int nextCompId = 1;
+        int nextJobId = 1;
         Seq<CellRec> cells = new Seq<>();
         Seq<CompRec> comps = new Seq<>();
+        Seq<JobRec> jobs = new Seq<>();
+    }
+
+    static class JobRec{
+        int id, ox, oy, teamId, upperId, missing, builderUnitId;
+        boolean prevEnabled;
+        float progress, buildCost;
+        ItemStack[] requirements = new ItemStack[0];
+        float[] accumulator = new float[0];
+        float[] totalAccumulator = new float[0];
+        int[] itemsLeft = new int[0];
     }
 
     static class CellRec{
@@ -731,6 +1000,7 @@ public final class SubfloorSystem{
         SubfloorLayer layer = SubfloorLayer.current;
         if(layer == null) return snap;
         snap.nextCompId = layer.nextComponentId;
+        snap.nextJobId = layer.nextJobId;
         for(SubfloorCell c : layer.all){
             CellRec r = new CellRec();
             r.x = c.x; r.y = c.y;
@@ -763,13 +1033,41 @@ public final class SubfloorSystem{
             snap.comps.add(cr);
             idx++;
         }
+        for(IntMap.Entry<SubfloorRetrofitJob> e : layer.jobs.entries()){
+            SubfloorRetrofitJob job = e.value;
+            if(job == null) continue;
+            JobRec jr = new JobRec();
+            jr.id = job.id;
+            jr.ox = job.ox;
+            jr.oy = job.oy;
+            jr.teamId = job.team == null ? 0 : job.team.id;
+            jr.upperId = job.upperBlock == null ? -1 : job.upperBlock.id;
+            jr.missing = job.missing;
+            jr.builderUnitId = job.builderUnitId;
+            jr.prevEnabled = job.prevEnabled;
+            jr.progress = job.progress;
+            jr.buildCost = job.buildCost;
+            int n = job.requirements == null ? 0 : job.requirements.length;
+            jr.requirements = new ItemStack[n];
+            jr.accumulator = new float[n];
+            jr.totalAccumulator = new float[n];
+            jr.itemsLeft = new int[n];
+            for(int i = 0; i < n; i++){
+                jr.requirements[i] = job.requirements[i] == null ? null : job.requirements[i].copy();
+                jr.accumulator[i] = job.accumulator != null && i < job.accumulator.length ? job.accumulator[i] : 0f;
+                jr.totalAccumulator[i] = job.totalAccumulator != null && i < job.totalAccumulator.length ? job.totalAccumulator[i] : 0f;
+                jr.itemsLeft[i] = job.itemsLeft != null && i < job.itemsLeft.length ? job.itemsLeft[i] : 0;
+            }
+            snap.jobs.add(jr);
+        }
         return snap;
     }
 
     static void writeSnapshot(DataOutput out) throws IOException{
         Snapshot snap = captureSnapshot();
-        out.writeInt(1);
+        out.writeInt(2);
         out.writeInt(snap.nextCompId);
+        out.writeInt(snap.nextJobId);
         out.writeInt(snap.cells.size);
         for(CellRec r : snap.cells){
             out.writeInt(r.x); out.writeInt(r.y); out.writeInt(r.teamId);
@@ -787,13 +1085,32 @@ public final class SubfloorSystem{
             out.writeInt(cr.liquids.size);
             for(float[] p : cr.liquids){ out.writeInt((int)p[0]); out.writeFloat(p[1]); }
         }
+        out.writeInt(snap.jobs.size);
+        for(JobRec jr : snap.jobs){
+            out.writeInt(jr.id); out.writeInt(jr.ox); out.writeInt(jr.oy);
+            out.writeInt(jr.teamId); out.writeInt(jr.upperId);
+            out.writeInt(jr.missing); out.writeInt(jr.builderUnitId);
+            out.writeBoolean(jr.prevEnabled);
+            out.writeFloat(jr.progress); out.writeFloat(jr.buildCost);
+            int n = jr.requirements == null ? 0 : jr.requirements.length;
+            out.writeInt(n);
+            for(int i = 0; i < n; i++){
+                ItemStack s = jr.requirements[i];
+                out.writeInt(s == null || s.item == null ? -1 : s.item.id);
+                out.writeInt(s == null ? 0 : s.amount);
+                out.writeFloat(i < jr.accumulator.length ? jr.accumulator[i] : 0f);
+                out.writeFloat(i < jr.totalAccumulator.length ? jr.totalAccumulator[i] : 0f);
+                out.writeInt(i < jr.itemsLeft.length ? jr.itemsLeft[i] : 0);
+            }
+        }
     }
 
     static Snapshot readSnapshot(DataInput in) throws IOException{
         Snapshot snap = new Snapshot();
         int version = in.readInt();
-        if(version != 1) throw new IOException("Unknown subfloor snapshot version " + version);
+        if(version != 1 && version != 2) throw new IOException("Unknown subfloor snapshot version " + version);
         snap.nextCompId = in.readInt();
+        snap.nextJobId = version >= 2 ? in.readInt() : 1;
         int cellN = in.readInt();
         for(int i = 0; i < cellN; i++){
             CellRec r = new CellRec();
@@ -821,6 +1138,36 @@ public final class SubfloorSystem{
                 cr.liquids.add(new float[]{id, amount});
             }
             snap.comps.add(cr);
+        }
+        if(version >= 2){
+            int jobN = in.readInt();
+            for(int i = 0; i < jobN; i++){
+                JobRec jr = new JobRec();
+                jr.id = in.readInt();
+                jr.ox = in.readInt();
+                jr.oy = in.readInt();
+                jr.teamId = in.readInt();
+                jr.upperId = in.readInt();
+                jr.missing = in.readInt();
+                jr.builderUnitId = in.readInt();
+                jr.prevEnabled = in.readBoolean();
+                jr.progress = in.readFloat();
+                jr.buildCost = in.readFloat();
+                int n = in.readInt();
+                jr.requirements = new ItemStack[n];
+                jr.accumulator = new float[n];
+                jr.totalAccumulator = new float[n];
+                jr.itemsLeft = new int[n];
+                for(int k = 0; k < n; k++){
+                    int itemId = in.readInt();
+                    int amount = in.readInt();
+                    jr.requirements[k] = itemId >= 0 && itemId < Vars.content.items().size ? new ItemStack(Vars.content.item(itemId), amount) : null;
+                    jr.accumulator[k] = in.readFloat();
+                    jr.totalAccumulator[k] = in.readFloat();
+                    jr.itemsLeft[k] = in.readInt();
+                }
+                snap.jobs.add(jr);
+            }
         }
         return snap;
     }
@@ -860,8 +1207,13 @@ public final class SubfloorSystem{
         }
         if(SubfloorLayer.current == null) createLayer();
         SubfloorLayer layer = SubfloorLayer.current;
+        Seq<SubfloorRetrofitJob> oldJobs = new Seq<>();
+        for(IntMap.Entry<SubfloorRetrofitJob> e : layer.jobs.entries()){
+            if(e.value != null) oldJobs.add(e.value);
+        }
         layer.clear();
         layer.nextComponentId = Math.max(1, snap.nextCompId);
+        layer.nextJobId = Math.max(1, snap.nextJobId);
 
         for(CellRec r : snap.cells){
             Team team = Team.get(r.teamId);
@@ -912,6 +1264,51 @@ public final class SubfloorSystem{
             }
         }
         layer.refreshAllMasks();
+
+        // 恢复施工任务（若服务端正在补铺），并校正上方建筑的禁用状态。
+        for(JobRec jr : snap.jobs){
+            Team team = Team.get(jr.teamId);
+            Block upper = jr.upperId >= 0 && jr.upperId < Vars.content.blocks().size ? Vars.content.block(jr.upperId) : null;
+            if(team == null || upper == null) continue;
+            SubfloorRetrofitJob job = new SubfloorRetrofitJob();
+            job.id = jr.id;
+            job.ox = jr.ox;
+            job.oy = jr.oy;
+            job.team = team;
+            job.upperBlock = upper;
+            job.missing = jr.missing;
+            job.builderUnitId = jr.builderUnitId;
+            job.prevEnabled = jr.prevEnabled;
+            job.progress = jr.progress;
+            job.buildCost = jr.buildCost;
+            job.minX = SubfloorRules.footprintMinX(jr.ox, upper);
+            job.maxX = SubfloorRules.footprintMaxX(jr.ox, upper);
+            job.minY = SubfloorRules.footprintMinY(jr.oy, upper);
+            job.maxY = SubfloorRules.footprintMaxY(jr.oy, upper);
+            job.requirements = jr.requirements == null ? new ItemStack[0] : jr.requirements;
+            job.accumulator = jr.accumulator == null ? new float[0] : jr.accumulator;
+            job.totalAccumulator = jr.totalAccumulator == null ? new float[0] : jr.totalAccumulator;
+            job.itemsLeft = jr.itemsLeft == null ? new int[0] : jr.itemsLeft;
+            layer.jobs.put(Point2.pack(jr.ox, jr.oy), job);
+            layer.nextJobId = Math.max(layer.nextJobId, jr.id + 1);
+        }
+        for(int i = 0; i < oldJobs.size; i++){
+            SubfloorRetrofitJob old = oldJobs.get(i);
+            SubfloorRetrofitJob now = layer.jobAt(old.ox, old.oy);
+            if(now != null && now.id == old.id) continue;
+            Building target = Vars.world.build(old.ox, old.oy);
+            if(target != null && target.block == old.upperBlock && target.team == old.team){
+                target.enabled = old.prevEnabled;
+            }
+        }
+        for(IntMap.Entry<SubfloorRetrofitJob> e : layer.jobs.entries()){
+            SubfloorRetrofitJob job = e.value;
+            if(job == null) continue;
+            Building target = Vars.world.build(job.ox, job.oy);
+            if(target != null && target.team == job.team && target.block == job.upperBlock){
+                target.enabled = false;
+            }
+        }
 
         // 补全/校正世界中的外壳、覆盖标记与覆盖层。
         for(SubfloorCell cell : layer.all){
@@ -977,6 +1374,46 @@ public final class SubfloorSystem{
         @Override
         public void handleServer(NetConnection con){
             // 由 SubfloorSystem 中注册的 handleServer 处理，以便按连接回复。
+        }
+    }
+
+    /** 客户端发往服务端的补铺建造请求：只携带上方建筑锚点与请求单位，合法性由服务端重新校验。 */
+    public static class SubfloorRequestPacket extends Packet{
+        public int x, y, teamId, unitId;
+
+        public SubfloorRequestPacket(){}
+
+        public SubfloorRequestPacket(int x, int y, int teamId, int unitId){
+            this.x = x;
+            this.y = y;
+            this.teamId = teamId;
+            this.unitId = unitId;
+        }
+
+        @Override
+        public void write(Writes write){
+            write.i(x);
+            write.i(y);
+            write.i(teamId);
+            write.i(unitId);
+        }
+
+        @Override
+        public void read(Reads read){
+            x = read.i();
+            y = read.i();
+            teamId = read.i();
+            unitId = read.i();
+        }
+
+        @Override
+        public void handleClient(){
+            // 仅客户端 -> 服务端，不需要客户端处理回包。
+        }
+
+        @Override
+        public void handleServer(NetConnection con){
+            // 由 SubfloorSystem 注册的 handleServer 处理。
         }
     }
 }
