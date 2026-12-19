@@ -1094,7 +1094,54 @@ public class MultiRecipeFactory extends GenericCrafter{
     }
 
     /** 工厂实体：维护当前配方、热量、自动/手动模式与配置序列化。 */
-    public class MultiRecipeFactoryBuild extends GenericCrafterBuild implements HeatConsumer, HeatBlock {
+    public class MultiRecipeFactoryBuild extends GenericCrafterBuild implements HeatConsumer, HeatBlock, triangle.black.Subfloor.SubfloorIo {
+        @Override
+        public Seq<Item> subfloorOutputItems(){
+            Seq<Item> out = new Seq<>();
+            for(Recipe r : recipes){
+                if(r == null || r.outputItem == null) continue;
+                for(ItemStack s : r.outputItem){
+                    if(s != null && s.item != null && !out.contains(s.item, true)) out.add(s.item);
+                }
+            }
+            return out;
+        }
+
+        @Override
+        public Seq<Liquid> subfloorOutputLiquids(){
+            Seq<Liquid> out = new Seq<>();
+            for(Recipe r : recipes){
+                if(r == null || r.outputLiquid == null) continue;
+                for(LiquidStack s : r.outputLiquid){
+                    if(s != null && s.liquid != null && !out.contains(s.liquid, true)) out.add(s.liquid);
+                }
+            }
+            return out;
+        }
+
+        @Override
+        public boolean subfloorProtectsItem(Item item){
+            if(item == null) return false;
+            for(Recipe r : recipes){
+                if(r == null || r.inputItem == null) continue;
+                for(ItemStack s : r.inputItem){
+                    if(s != null && s.item == item) return true;
+                }
+            }
+            return false;
+        }
+
+        @Override
+        public boolean subfloorProtectsLiquid(Liquid liquid){
+            if(liquid == null) return false;
+            for(Recipe r : recipes){
+                if(r == null || r.inputLiquid == null) continue;
+                for(LiquidStack s : r.inputLiquid){
+                    if(s != null && s.liquid == liquid) return true;
+                }
+            }
+            return false;
+        }
         /** 当前生效的配方索引；-1 表示无可用配方。 */
         public int recipeIndex = -1;
         /** 四面热量输入。 */

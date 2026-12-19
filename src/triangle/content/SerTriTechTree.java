@@ -30,6 +30,16 @@ public class SerTriTechTree {
         // 此时 JSON 内容（含模组 json 经 research 生成的科技树节点）与完整科技树均已加载完成，
         // 可避免在 loadContent 阶段直接调用 addNode 时因父节点尚未生成而被跳过。
 
+        // ---- 底置物流管：挂在强化传送带之后（JSON 内容可能使用 triangle- 前缀） ----
+        Events.on(EventType.ContentInitEvent.class, e -> {
+            UnlockableContent parent = Vars.content.block("triangle-reinforcedConveyorBelt");
+            if(parent == null) parent = Vars.content.block("reinforcedConveyorBelt");
+            if(parent == null) parent = Blocks.titaniumConveyor;
+            if(parent != null && TriLogistics.subfloorDuct != null){
+                addNode(parent, TriLogistics.subfloorDuct);
+            }
+        });
+
         // ---- 基础工业与多配方工厂 ----
         Events.on(EventType.ContentInitEvent.class, e -> addNode(TriFactory.TiRollingMill, TriFactory.boiler));
         Events.on(EventType.ContentInitEvent.class, e -> addNode(TriFactory.TiRollingMill, TriFactory.BulletFactory));

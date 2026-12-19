@@ -10,6 +10,7 @@ import triangle.black.ArmorBullet.HeshBulletType;
 import triangle.black.ArmorBullet.TriArmorTurret;
 import triangle.black.ArmorBullet.TriContentInfoDialog;
 import triangle.black.PIBulletType;
+import triangle.black.Subfloor.SubfloorSystem;
 import triangle.black.TriCIWS;
 import triangle.black.TriDraw.TriDrawIcon;
 import triangle.black.TriMiniGame.TriPresetMenu;
@@ -61,6 +62,7 @@ public class triangle extends Mod{
 
         TriItems.load();
         TriLiquids.load();
+        TriLogistics.load();
         TriFactory.load();
         TriCore.load();
         TriStatus.load();
@@ -85,6 +87,7 @@ public class triangle extends Mod{
      */
     public triangle(){
         // 调试模式：只在启动时读一次快照（改设置需重启）
+        SubfloorSystem.init();
         TriDebugMode.init();
         // 启动欢迎弹窗（入场动画 + 欢迎内容）与设置页分别由 TriWelcome / TriSetting 负责
         TriWelcome.init();
