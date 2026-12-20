@@ -18,6 +18,7 @@ import triangle.black.TriMiniGame.TriPresetMode;
 import triangle.black.TMail.TriGameMailButton;
 import triangle.black.TMail.TriBlurBackground;
 import triangle.black.TMail.TriInbox;
+import triangle.black.TMail.TriMailDialog;
 import triangle.black.TMail.MailAssets;
 import triangle.black.TMail.TriModInfo;
 import triangle.black.TMail.TriMainMenuButton;
@@ -108,6 +109,7 @@ public class triangle extends Mod{
         Events.on(DisposeEvent.class, e -> {
             TriDrawIcon.dispose();
             TriBlurBackground.dispose();
+            TriMailDialog.disposeRenderResources();
             MailAssets.dispose();
         });
         TriGameMailButton.init();

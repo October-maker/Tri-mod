@@ -33,6 +33,12 @@ public class MailMain{
             })
             .action("send", () -> Log.info("[TMail] Reply sent: electrolyticCell"));
 
+        // [调试] 10 封占位邮件：用于确认 content 卡片组的居中与椭圆缩放效果
+        for(int i = 1; i <= 10; i++){
+            String id = i < 10 ? "placeholder0" + i : "placeholder" + i;
+            MailRegistry.mail(id).order(100 + i);
+        }
+
         // ---- 全局动作：任意信件都能调用（md 里写 toast("文本", 3)）----
         MailRegistry.action("toast", args ->
             Menus.infoToast(str(args, 0, ""), num(args, 1, 3f)));

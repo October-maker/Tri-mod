@@ -49,6 +49,11 @@ public class TriDrawIcon {
 
     private TriDrawIcon(){}
 
+    /** 获取模组 TriUI/ 下贴图对应的 png 文件句柄；找不到返回 null（供需要读取像素的界面复用）。 */
+    public static Fi uiFile(String name){
+        return findUiFile(name);
+    }
+
     /** 获取模组 TriUI/ 下的贴图；name 为相对 TriUI 的路径（不含扩展名，如 "Tmail/TmailLogo"）。 */
     public static TextureRegion tex(String name){
         TextureRegion cached = fileCache.get(name);
