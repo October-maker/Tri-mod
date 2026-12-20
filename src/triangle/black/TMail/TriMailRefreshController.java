@@ -52,6 +52,15 @@ final class TriMailRefreshController{
         loadingTable = null;
     }
 
+    /** 收件箱关闭：清掉残留的刷新过渡状态与提示引用，避免旧页面动画被取消后状态卡住。 */
+    static void onInboxHidden(){
+        transitionActive = false;
+        pendingUpdate = false;
+        pendingFailure = false;
+        loadingTable = null;
+        statusTable = null;
+    }
+
     static void removeLoading(){
         if(loadingTable != null){
             loadingTable.remove();
@@ -69,7 +78,7 @@ final class TriMailRefreshController{
 
     /**
      * 刷新结束后用结果文字替换加载提示：结果停留 1 秒，然后一边渐隐，
-     * 一边让重建后的 content 卡片组滑入。
+     * 一边让重建后的 content 卡片组从屏幕上方滚入。
      */
     private static void showRefreshResult(boolean success, boolean rebuildContent){
         removeLoading();
@@ -95,7 +104,7 @@ final class TriMailRefreshController{
         Time.runTask(30f, () -> {
             if(statusTable != status) return;
 
-            // 文字与 content 同时开始：结果渐隐，卡片组从右侧滑入。
+            // 文字与 content 同时开始：结果渐隐，重建后的卡片组从屏幕上方滚入。
             if(rebuildContent){
                 TriMailDialog.build(inbox);
             }
@@ -132,19 +141,14 @@ final class TriMailRefreshController{
             return;
         }
 
-        content.clearActions();
-        content.actions(
-                TriMailDialog.moveTo(content.x, -content.getHeight(),
-                        TriMailDialog.CONTENT_SWEEP_DURATION, Interp.pow2In),
-                Actions.run(() -> {
-                    if(TriMailDialog.lastContent != content) return;
+        TriMailDialog.animateContentOut(() -> {
+            if(TriMailDialog.lastContent != content) return;
 
-                    TriMailDialog.clearPage();
-                    transitionActive = false;
-                    showLoadingTable(false);
-                    finishPending();
-                })
-        );
+            TriMailDialog.clearPage();
+            transitionActive = false;
+            showLoadingTable(false);
+            finishPending();
+        });
     }
 
     /** 在屏幕右 3/4 处显示加载提示；初次进入时可从右侧滑入。 */
