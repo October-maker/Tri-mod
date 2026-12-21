@@ -75,12 +75,12 @@ public class TriMailDialog{
 
     // ===== 入场 / 列表重建动画参数 =====
 
-    /** 打开界面时按钮组 3D 翻入时长（秒）。 */
-    private static final float BUTTON_ENTRANCE_DURATION = 0.4f;
-    /** 按钮组入场起始额外 pitch（度）：负值让上沿后退、下沿靠近玩家，呈“抬头（面具朝上）→ 面向玩家”的姿态。 */
-    private static final float BUTTON_ENTRANCE_START_PITCH = -75f;
-    /** 按钮组入场起始竖直偏移（屏幕高度比例，正=向上）：初始整组已在屏幕上方边沿内，只做短距离下落。 */
-    private static final float BUTTON_ENTRANCE_START_OFFSET = 0.25f;
+    /** 按钮组入场：按从左到右（先左列后右列）、每列从上到下依次开始显示的间隔（秒）。 */
+    private static final float BUTTON_ENTRANCE_STAGGER = 0.07f;
+    /** 单个按钮逐渐显示的时长（秒）。 */
+    private static final float BUTTON_ENTRANCE_FADE_DURATION = 0.16f;
+    /** 单个按钮显示完成后，m/n 从初始值 (0, 1) 平滑弹起到对应目标值的时长（秒）。 */
+    private static final float BUTTON_ENTRANCE_POP_DURATION = 0.28f;
     /** 打开界面后到内容列表首次重建的延迟（秒）。 */
     private static final float CONTENT_OPEN_DELAY = 0.1f;
     /** 打开界面/重建后，新列表通过调整滚动程度从屏幕上方沿椭圆轨迹向下滚入的时长（秒）。 */
@@ -102,12 +102,32 @@ public class TriMailDialog{
 
     // ===== 列表两侧装饰线与状态三角 =====
 
-    /** 两侧装饰线贴图相对屏幕的缩放比例（先缩放到屏幕大小，再缩放 0.9 倍）。 */
-    private static final float FRAME_LINE_SCALE = 0.9f;
-    /** 两侧装饰线贴图的透明度。 */
+    /** -line 贴图的透明度。 */
     private static final float FRAME_LINE_ALPHA = 0.7f;
-    /** 状态三角的显示尺寸占屏幕短边的比例（1080p 下约 75px）。 */
+    /** -line2 贴图的透明度。 */
+    private static final float FRAME_LINE2_ALPHA = 0.5f;
+    /** -tri 贴图在其基础显示尺寸上的额外缩放比例。 */
+    private static final float FRAME_TRI_SCALE = 0.7f;
+    /** 状态三角的显示尺寸占屏幕短边的比例（1080p 下约 75px，再乘以 FRAME_TRI_SCALE）。 */
     private static final float FRAME_TRI_SIZE_FACTOR = 0.07f;
+    /** 内容组开始入场后，line / line2 / tri 入场动画等待的时间（秒）。 */
+    private static final float FRAME_ENTRANCE_DELAY = 0.3f;
+    /** line2 比 line 晚开始入场的时间（秒）。 */
+    private static final float FRAME_LINE2_EXTRA_DELAY = 0.1f;
+    /** 单条 line 从屏幕中心小尺寸放大到满屏并淡入的时长（秒）。 */
+    private static final float FRAME_ENTRANCE_DURATION = 0.4f;
+    /** line 到位后，-tri 平滑显示出来的时长（秒）。 */
+    private static final float FRAME_TRI_REVEAL_DURATION = 0.2f;
+    /** line 入场起始缩放比例（以屏幕中心为缩放中心）。 */
+    private static final float FRAME_ENTRANCE_START_SCALE = 0.2f;
+    /** 刷新键退场：line / line2 以屏幕中心为原点放大并淡出的时长（秒）；缩放为线性，前半段结束时正好放大约一半。 */
+    private static final float FRAME_REFRESH_EXIT_DURATION = 0.24f;
+    /** 刷新键退场：line / line2 在缩放进度达到该比例时透明度已经降为 0（0.5 = 缩放到一半左右时完全消失）。 */
+    private static final float FRAME_REFRESH_EXIT_FADE_PORTION = 0.5f;
+    /** 刷新键退场：line / line2 放大到的最终倍数。 */
+    private static final float FRAME_REFRESH_EXIT_END_SCALE = 1.55f;
+    /** 刷新键退场：-tri 冻结原位快速渐隐的时长（秒）。 */
+    private static final float FRAME_REFRESH_TRI_FADE_DURATION = 0.06f;
     /** 左侧速度三角相对左曲线中点的最大行程（曲线参数 0~1 的偏移量）。 */
     private static final float LEFT_TRI_MAX_TRAVEL = 0.35f;
     /** 左侧速度三角达到最大行程对应的滚动速度（相对屏幕高度/秒）。 */
@@ -120,22 +140,22 @@ public class TriMailDialog{
      * 参数 p 从曲线最上端 0 线性增加到最下端 1，每档间隔 0.05，共 21 个采样点。
      */
     private static final float[] LINE_CURVE_LEFT_U = {
-        0.40391f, 0.38451f, 0.36953f, 0.35781f, 0.34818f,
-        0.34063f, 0.33477f, 0.33034f, 0.32721f, 0.32565f,
-        0.32513f, 0.32591f, 0.32799f, 0.33138f, 0.33633f,
-        0.34258f, 0.35078f, 0.36094f, 0.37370f, 0.38971f,
-        0.41081f
+        0.38678f, 0.37747f, 0.36979f, 0.36328f, 0.35794f,
+        0.35365f, 0.35026f, 0.34766f, 0.34583f, 0.34479f,
+        0.34453f, 0.34505f, 0.34635f, 0.34844f, 0.35130f,
+        0.35495f, 0.35964f, 0.36536f, 0.37227f, 0.38034f,
+        0.39023f
     };
     private static final float[] LINE_CURVE_RIGHT_U = {
-        0.59583f, 0.61523f, 0.63021f, 0.64193f, 0.65156f,
-        0.65911f, 0.66497f, 0.66940f, 0.67253f, 0.67409f,
-        0.67461f, 0.67383f, 0.67174f, 0.66836f, 0.66341f,
-        0.65716f, 0.64896f, 0.63880f, 0.62604f, 0.61003f,
-        0.58893f
+        0.61266f, 0.62227f, 0.62982f, 0.63646f, 0.64167f,
+        0.64609f, 0.64948f, 0.65208f, 0.65391f, 0.65495f,
+        0.65521f, 0.65469f, 0.65339f, 0.65130f, 0.64844f,
+        0.64479f, 0.64010f, 0.63438f, 0.62747f, 0.61940f,
+        0.60951f
     };
     /** 曲线最上端 / 最下端在贴图中的纵向归一化坐标（y 向上，0~1）。 */
-    private static final float LINE_CURVE_TOP_V = 0.89815f;
-    private static final float LINE_CURVE_BOTTOM_V = 0.10185f;
+    private static final float LINE_CURVE_TOP_V = 0.82778f;
+    private static final float LINE_CURVE_BOTTOM_V = 0.17315f;
 
     // ===== 椭圆缩放参数（调试用，直接改这里即可）=====
 
@@ -195,20 +215,45 @@ public class TriMailDialog{
 
     // ===== “天球”整体透视倾斜参数 =====
 
-    /** 按钮组（两侧按钮层）到达屏幕边缘时的最大倾斜角（度）：保持原来的 ±6°。 */
-    private static final float BUTTON_SPHERE_MAX_TILT_DEGREES = 6f;
-    /** 内容组（信件列表 / 详情层）到达屏幕边缘时的最大倾斜角（度）：比按钮组更收敛。 */
-    private static final float CONTENT_SPHERE_MAX_TILT_DEGREES = 3f;
+    /** 鼠标天球效果统一加强倍数（倾斜角与偏移系数一起放大），让鼠标变化与滚动滑动更容易区分。 */
+    private static final float SPHERE_MOUSE_EFFECT_BOOST = 1.5f;
+
+    /** 按钮组（两侧按钮层）到达屏幕边缘时的最大倾斜角（度）：原 ±6° × 1.5 = ±9°。 */
+    private static final float BUTTON_SPHERE_MAX_TILT_DEGREES = 6f * SPHERE_MOUSE_EFFECT_BOOST;
+    /** 内容组（信件列表 / 详情层）到达屏幕边缘时的最大倾斜角（度）：原 3° × 1.5 = 4.5°。 */
+    private static final float CONTENT_SPHERE_MAX_TILT_DEGREES = 3f * SPHERE_MOUSE_EFFECT_BOOST;
+    /** -line 层（含跟随其的 -tri）到达屏幕边缘时的最大倾斜角（度）：原 4.5° × 1.5 = 6.75°。 */
+    private static final float LINE_SPHERE_MAX_TILT_DEGREES = 4.5f * SPHERE_MOUSE_EFFECT_BOOST;
+    /** -line2 层到达屏幕边缘时的最大倾斜角（度）：原 1.5° × 1.5 = 2.25°。 */
+    private static final float LINE2_SPHERE_MAX_TILT_DEGREES = 1.5f * SPHERE_MOUSE_EFFECT_BOOST;
     /**
-     * 按钮组（两侧按钮层）到达屏幕边缘时的最大偏移量：屏幕短边的 2%。
+     * 按钮组（两侧按钮层）到达屏幕边缘时的最大偏移量：屏幕短边的 3%。
      * 偏移方向与鼠标相对屏幕中心的方向相反（鼠标向右时画面向左偏）。
      */
-    private static final float BUTTON_SPHERE_OFFSET_FACTOR = 0.02f;
+    private static final float BUTTON_SPHERE_OFFSET_FACTOR = 0.02f * SPHERE_MOUSE_EFFECT_BOOST;
     /**
-     * 内容组到达屏幕边缘时的最大偏移量：屏幕短边的 1%。
+     * 内容组到达屏幕边缘时的最大偏移量：屏幕短边的 1.5%。
      * 比按钮组小，两者按不同幅度反向偏移，形成前后景错位视差。
      */
-    private static final float CONTENT_SPHERE_OFFSET_FACTOR = 0.01f;
+    private static final float CONTENT_SPHERE_OFFSET_FACTOR = 0.01f * SPHERE_MOUSE_EFFECT_BOOST;
+    /** -line 层偏移系数：介于按钮组与内容组之间。 */
+    private static final float LINE_SPHERE_OFFSET_FACTOR = 0.015f * SPHERE_MOUSE_EFFECT_BOOST;
+    /** -line2 层偏移系数：最弱。 */
+    private static final float LINE2_SPHERE_OFFSET_FACTOR = 0.005f * SPHERE_MOUSE_EFFECT_BOOST;
+
+    // ===== 内容滚动驱动的“天球滑动”参数 =====
+    // 按列表滚动速度产生竖直方向的瞬时偏移（方向与内容滚动方向相反），速度停下后平滑回到原位。
+    // 程度关系：-line2 > 内容组 > -line；按钮组不参与。
+    /** 列表横向/纵向滚动达到该速度（屏幕高度的倍数 / 秒）时滑动偏移达到最大值。 */
+    private static final float SPHERE_SCROLL_FULL_SPEED_FACTOR = 0.9f;
+    /** 滚动滑动平滑跟随速度（越大越跟手，停下后回弹越干脆）。 */
+    private static final float SPHERE_SCROLL_SHIFT_SMOOTH_SPEED = 10f;
+    /** -line2 层滚动滑动最大偏移量（屏幕短边比例）：最强。 */
+    private static final float LINE2_SPHERE_SCROLL_SHIFT_FACTOR = 0.036f;
+    /** 内容组滚动滑动最大偏移量（屏幕短边比例）：居中。 */
+    private static final float CONTENT_SPHERE_SCROLL_SHIFT_FACTOR = 0.024f;
+    /** -line 层滚动滑动最大偏移量（屏幕短边比例）：最弱。 */
+    private static final float LINE_SPHERE_SCROLL_SHIFT_FACTOR = 0.012f;
     /**
      * 透视相机到 UI 平面的距离（相对屏幕短边的倍数）。
      * 越小透视越强、近大远小与梯形收敛越明显；1.1 时 6° 倾斜在两侧按钮处约带来 ±8% 的大小变化。
@@ -237,10 +282,17 @@ public class TriMailDialog{
     private static ButtonLayer sideButtonLayer;
     /** 内容层 + 按钮层的整体大组；内容层与按钮层分别包装在各自的 SphereGroup 中，倾斜程度互相独立。 */
     private static Stack pageGroup;
-    /** 内容层（信件列表 + 详情）的透视倾斜容器。 */
+    /** 内容层（信件列表 + 详情页）的透视倾斜容器。 */
     private static SphereGroup contentSphere;
-    /** 两侧按钮层的透视倾斜容器（叠在内容层之上）。 */
+    /** -line（含 -tri）所在层的透视倾斜容器：强度介于按钮组与内容组之间。 */
+    private static SphereGroup lineSphere;
+    /** -line2 所在层的透视倾斜容器：强度最弱。 */
+    private static SphereGroup line2Sphere;
+    /** 两侧按钮层的透视倾斜容器（位于最上层）。 */
     private static SphereGroup buttonSphere;
+    /** -line + -tri 覆盖层与 -line2 覆盖层引用：用于只在打开界面时播放入场动画。 */
+    private static TmailLineOverlay lineOverlay;
+    private static TmailLineOverlay line2Overlay;
     private static float animSpeed = 1f;
 
     /** 当前列表筛选模式；默认“全部”，四个筛选按键互斥且始终有一个处于接通状态。 */
@@ -253,6 +305,10 @@ public class TriMailDialog{
     private static boolean contentPendingOpen = false;
     /** 远端刷新开始时旧列表正在整体滚出、尚未 clearPage；此时忽略筛选/列表刷新，避免覆盖该过渡的回调。 */
     private static boolean contentSweepInProgress = false;
+    /** 刷新键触发的完整过渡（line 退场 → 内容刷新 → line 再次入场）是否正在前半段执行；期间忽略筛选/重复刷新。 */
+    private static boolean refreshSequenceActive = false;
+    /** 刷新过渡代次：页面重建/关闭或新过渡启动时递增，使旧的退场/入场回调失效。 */
+    private static int refreshSeqToken = 0;
 
     /** 当前 content 中的全部卡片，按创建顺序记录；绘制时据此计算 z-index 排行。 */
     private static final Seq<MailCard> cardNodes = new Seq<>();
@@ -435,6 +491,8 @@ public class TriMailDialog{
     /** 取消尚未完成的内容列表动画与延迟重建，防止旧回调操作新页面。 */
     private static void cancelContentTransitions(){
         contentAnimToken++;
+        refreshSeqToken++;
+        refreshSequenceActive = false;
         contentPendingOpen = false;
         contentSweepInProgress = false;
         if(lastContent != null){
@@ -457,6 +515,8 @@ public class TriMailDialog{
         senderLabels.clear();
         listTable = null;
         contentLayer = null;
+        lineOverlay = null;
+        line2Overlay = null;
         disposePageGroup();
         removeSideButtons();
         TriMailRefreshController.clearLoadingReference();
@@ -466,11 +526,19 @@ public class TriMailDialog{
         lastContent = null;
     }
 
-    /** 释放内容/按钮大组及其两个倾斜容器的离屏缓冲，避免重建界面或关闭时残留 FBO。 */
+    /** 释放内容/装饰线/按钮各层及其倾斜容器的离屏缓冲，避免重建界面或关闭时残留 FBO。 */
     private static void disposePageGroup(){
+        if(line2Sphere != null){
+            line2Sphere.disposeFbo();
+            line2Sphere = null;
+        }
         if(contentSphere != null){
             contentSphere.disposeFbo();
             contentSphere = null;
+        }
+        if(lineSphere != null){
+            lineSphere.disposeFbo();
+            lineSphere = null;
         }
         if(buttonSphere != null){
             buttonSphere.disposeFbo();
@@ -497,7 +565,7 @@ public class TriMailDialog{
 
     /**
      * 打开界面时的入场流程：
-     * 1. 立即构建内容层空壳与两侧按钮层，并让按钮组从屏幕上方 3D 翻入；
+     * 1. 立即构建内容层空壳与两侧按钮层，按钮组按“左到右、上到下”依次淡入显示后再弹起；
      * 2. 稍作延迟后首次重建内容列表，新列表从屏幕上方外侧向下滚入到居中位置。
      */
     private static void startOpeningSequence(){
@@ -505,12 +573,12 @@ public class TriMailDialog{
         Table content = createPage(inbox);
         MailList list = listTable;
 
-        if(buttonSphere != null){
-            buttonSphere.startTransition(
-                    BUTTON_ENTRANCE_START_OFFSET, 0f,
-                    BUTTON_ENTRANCE_START_PITCH, 0f,
-                    anim(BUTTON_ENTRANCE_DURATION), Interp.pow3Out, null);
+        if(sideButtonLayer != null){
+            sideButtonLayer.startEntrance();
         }
+        // line / line2 先处于隐藏初始状态，等内容组真正开始入场后再启动等待计时
+        if(lineOverlay != null) lineOverlay.prepareEntrance();
+        if(line2Overlay != null) line2Overlay.prepareEntrance();
 
         contentAnimToken++;
         contentPendingOpen = true;
@@ -552,29 +620,41 @@ public class TriMailDialog{
         // 此时 validate 后冻结布局会让 ScrollPane 永远停在 0 尺寸（内容不可见且无法滚动）。
         // 让 content 始终由父容器的 grow() 正常布局，ScrollPane 会自动跟随视口尺寸。
         //
-        // 内容组 + 按钮组合并为一个大组（Stack）：内容层在下、按钮层在上。
-        // 详情页挂到内容层里，因此详情被打开时也只会在按钮层之下，不会盖住两侧按钮。
-        // 两侧装饰线与状态三角放在内容层最底部（列表之下），随内容层一起受天球透视影响。
+        // 内容层 + 两侧装饰线层 + 按钮组合并为一个大组（Stack）。
+        // 绘制/层次从底到顶：-line2（天球效果最弱）→ 内容组（列表/详情）→ -line（含 -tri，效果强于内容组）→ 按钮组（最强）。
+        // 详情页挂到内容层里，因此详情被打开时位于 -line 层与按钮层之下。
         Stack contentStack = new Stack();
-        TmailFrameOverlay frameOverlay = new TmailFrameOverlay();
-        contentStack.add(frameOverlay);
         contentStack.add(content);
         contentLayer = contentStack;
 
-        // 内容层与按钮层分别包进各自的 SphereGroup：倾斜程度与偏移幅度都独立
-        //（内容：倾斜 3° / 偏移 1%；按钮：倾斜 6° / 偏移 2%，按钮偏移更大），
-        // 再由外层普通 Stack 组合，保证按钮层始终绘制/命中在内容层之上。
-        SphereGroup cSphere = new SphereGroup(CONTENT_SPHERE_MAX_TILT_DEGREES, CONTENT_SPHERE_OFFSET_FACTOR);
+        SphereGroup cSphere = new SphereGroup(CONTENT_SPHERE_MAX_TILT_DEGREES, CONTENT_SPHERE_OFFSET_FACTOR,
+            CONTENT_SPHERE_SCROLL_SHIFT_FACTOR);
         cSphere.add(contentStack);
 
-        SphereGroup bSphere = new SphereGroup(BUTTON_SPHERE_MAX_TILT_DEGREES, BUTTON_SPHERE_OFFSET_FACTOR);
+        TmailLineOverlay l2Overlay = new TmailLineOverlay(false, "Tmail/TmailMenu-line2", FRAME_LINE2_ALPHA);
+        line2Overlay = l2Overlay;
+        SphereGroup l2Sphere = new SphereGroup(LINE2_SPHERE_MAX_TILT_DEGREES, LINE2_SPHERE_OFFSET_FACTOR,
+            LINE2_SPHERE_SCROLL_SHIFT_FACTOR);
+        l2Sphere.add(l2Overlay);
+
+        TmailLineOverlay lOverlay = new TmailLineOverlay(true, "Tmail/TmailMenu-line", FRAME_LINE_ALPHA);
+        lineOverlay = lOverlay;
+        SphereGroup lSphere = new SphereGroup(LINE_SPHERE_MAX_TILT_DEGREES, LINE_SPHERE_OFFSET_FACTOR,
+            LINE_SPHERE_SCROLL_SHIFT_FACTOR);
+        lSphere.add(lOverlay);
+
+        SphereGroup bSphere = new SphereGroup(BUTTON_SPHERE_MAX_TILT_DEGREES, BUTTON_SPHERE_OFFSET_FACTOR, 0f);
         bSphere.add(buildSideButtons());
 
         Stack group = new Stack();
         group.touchable = Touchable.childrenOnly;
+        group.add(l2Sphere);
         group.add(cSphere);
+        group.add(lSphere);
         group.add(bSphere);
+        line2Sphere = l2Sphere;
         contentSphere = cSphere;
+        lineSphere = lSphere;
         buttonSphere = bSphere;
         pageGroup = group;
         dlg.cont.add(group).grow();
@@ -587,12 +667,32 @@ public class TriMailDialog{
      * 卡片在滚入过程中自然复用椭圆的缩放、透明度和远近叠放效果。
      */
     private static void startContentRollIn(Table content){
-        if(listTable == null || lastContent != content) return;
+        startContentRollIn(content, null);
+    }
+
+    /**
+     * 通过调整列表的滚动程度，让新列表从屏幕上方沿摩天轮椭圆轨迹向下滚入；
+     * 卡片在滚入过程中自然复用椭圆的缩放、透明度和远近叠放效果。
+     *
+     * @param onRolledIn 新列表完全滚入并停稳后的回调（刷新键流程用于在此之后重播 line 入场）
+     */
+    private static void startContentRollIn(Table content, Runnable onRolledIn){
+        if(listTable == null || lastContent != content){
+            if(onRolledIn != null) onRolledIn.run();
+            return;
+        }
         MailList list = listTable;
         resetListScroll();
         list.startScrollAnimation(
                 list.topOutScroll(), 0f,
-                anim(CONTENT_ENTER_DURATION), Interp.pow3Out, null);
+                anim(CONTENT_ENTER_DURATION), Interp.pow3Out, onRolledIn);
+        // 打开界面时的首次内容入场：在内容组开始入场后延迟启动 line / tri / line2 入场
+        if(lineOverlay != null && lineOverlay.isEntranceQueued()){
+            lineOverlay.startEntrance(anim(FRAME_ENTRANCE_DELAY));
+        }
+        if(line2Overlay != null && line2Overlay.isEntranceQueued()){
+            line2Overlay.startEntrance(anim(FRAME_ENTRANCE_DELAY + FRAME_LINE2_EXTRA_DELAY));
+        }
     }
 
     /** 列表内容替换后回到顶部。 */
@@ -732,7 +832,7 @@ public class TriMailDialog{
      *  注意：筛选切换不重建侧边按钮，只就地刷新列表与 active 标记，
      *  这样鼠标仍悬停在按钮上时按钮对象不会更换，执行完动作后仍保持悬停状态的 m、n 值。 */
     private static void selectFilter(Filter target){
-        if(currentFilter == target) return;
+        if(currentFilter == target || refreshSequenceActive) return;
         if(activeDetail != null) closeDetail();
         currentFilter = target;
         if(inbox != null && inbox.isShown()){
@@ -749,7 +849,20 @@ public class TriMailDialog{
      * 旧列表先整体向下滚出屏幕，结束后才删除旧卡片、填入新列表，并让新列表从屏幕上方滚入。
      */
     private static void applyFilterInPlace(){
-        if(listTable == null || lastContent == null) return;
+        applyFilterInPlace(null);
+    }
+
+    /**
+     * 就地按当前筛选模式重建列表内容并同步按钮接通状态（保留按钮层与悬停状态）。
+     * 旧列表先整体向下滚出屏幕，结束后才删除旧卡片、填入新列表，并让新列表从屏幕上方滚入。
+     *
+     * @param onRolledIn 新列表滚入并停稳后的回调；没有旧列表需要等待时同样会在滚入完成后调用
+     */
+    private static void applyFilterInPlace(Runnable onRolledIn){
+        if(listTable == null || lastContent == null){
+            if(onRolledIn != null) onRolledIn.run();
+            return;
+        }
         MailList list = listTable;
         Table content = lastContent;
         if(sideButtonLayer != null){
@@ -764,7 +877,7 @@ public class TriMailDialog{
             contentPendingOpen = false;
             contentAnimToken++;
             populateList(list, filteredMails());
-            startContentRollIn(content);
+            startContentRollIn(content, onRolledIn);
             return;
         }
 
@@ -777,24 +890,70 @@ public class TriMailDialog{
                     if(token != contentAnimToken || lastContent != content
                             || inbox == null || !inbox.isShown()) return;
                     populateList(list, filteredMails());
-                    startContentRollIn(content);
+                    startContentRollIn(content, onRolledIn);
                 });
     }
 
-    /** 刷新键：剧情页重新从 MailMain + md 加载信件内容并就地刷新列表；资讯页向远端拉取最新资讯。 */
+    /**
+     * 刷新键的完整过渡流程（内容刷新与 line 退场同时开始，不互相等待）：
+     * 1. 按钮按下当帧：tri 冻结原位快速渐隐，line / line2 放大并快速淡出；同时直接执行原有内容刷新流程；
+     * 2. 旧列表滚出 → 重新加载 → 新列表滚入，均按原刷新流程执行；
+     * 3. 新列表滚入停稳后立即重播 line / tri / line2 的入场效果。
+     */
     private static void refreshMailContent(){
         if(inbox == null || !inbox.isShown()) return;
         if(storyScope){
-            if(activeDetail != null) closeDetail();
-            TriInbox.initMails();
-            if(listTable != null){
-                applyFilterInPlace();
-            }else{
-                build(inbox);
-            }
+            if(refreshSequenceActive || contentSweepInProgress) return;
+
+            refreshSequenceActive = true;
+            final int token = ++refreshSeqToken;
+            // 先冻结 tri 当前位置并启动装饰线退场，确保随后立即开始的列表滚动不会带动 tri
+            startRefreshLineExit();
+            // 原有内容刷新流程在按钮按下的同一帧直接执行
+            refreshStoryContent(() -> {
+                if(token != refreshSeqToken || inbox == null || !inbox.isShown() || !storyScope) return;
+                playRefreshLineEntrance();
+            });
         }else if(!TriModInfo.isRefreshing()){
             TriModInfo.refresh(true);
         }
+    }
+
+    /** 真正执行剧情页内容刷新；可选在新列表滚入停稳后回调。 */
+    private static void refreshStoryContent(Runnable onRolledIn){
+        if(activeDetail != null) closeDetail();
+        TriInbox.initMails();
+        if(listTable != null){
+            applyFilterInPlace(onRolledIn);
+        }else{
+            refreshSequenceActive = false;
+            build(inbox);
+        }
+    }
+
+    /** 同时启动 line 与 line2 的放大淡出；退场期间 tri 在 line 层内锁定位置并更快速渐隐。 */
+    private static void startRefreshLineExit(){
+        float exitDuration = anim(FRAME_REFRESH_EXIT_DURATION);
+        float triFadeDuration = anim(FRAME_REFRESH_TRI_FADE_DURATION);
+        if(lineOverlay != null){
+            lineOverlay.startExit(exitDuration, FRAME_REFRESH_EXIT_END_SCALE, triFadeDuration, null);
+        }
+        if(line2Overlay != null){
+            line2Overlay.startExit(exitDuration, FRAME_REFRESH_EXIT_END_SCALE, triFadeDuration, null);
+        }
+    }
+
+    /** 内容组刷新、新列表滚入完成后立即重播 line / tri / line2 入场效果，随后结束刷新过渡。 */
+    private static void playRefreshLineEntrance(){
+        if(lineOverlay != null){
+            lineOverlay.prepareEntrance();
+            lineOverlay.startEntrance(0f);
+        }
+        if(line2Overlay != null){
+            line2Overlay.prepareEntrance();
+            line2Overlay.startEntrance(anim(FRAME_LINE2_EXTRA_DELAY));
+        }
+        refreshSequenceActive = false;
     }
 
     // ===== 详情页（无动效）=====
@@ -1015,12 +1174,15 @@ public class TriMailDialog{
         private final float maxTiltDegrees;
         /** 最大偏移量占屏幕短边的比例；偏移量以屏幕短边为单位归一化存储，便于窗口缩放时同步缩放。 */
         private final float offsetFactor;
+        /** 列表滚动速度驱动的竖直滑动最大偏移量占屏幕短边的比例；0 表示该层不参与滚动滑动（如按钮组）。 */
+        private final float scrollOffsetFactor;
         private FrameBuffer fbo;
         private int fboWidth, fboHeight;
         private float targetYaw, targetPitch;
         private float yaw, pitch;
         private float targetShiftX, targetShiftY;
         private float shiftX, shiftY;
+        private float targetScrollShiftY, scrollShiftY;
         /** 按钮组入场用的整体过渡：竖直偏移（屏幕高度比例，正=向上）与额外 pitch（弧度）。 */
         private float transitionOffset;
         private float transitionOffsetFrom, transitionOffsetTo;
@@ -1032,9 +1194,10 @@ public class TriMailDialog{
         private Runnable transitionEnd;
         private final Vec2 tmp = new Vec2();
 
-        SphereGroup(float maxTiltDegrees, float offsetFactor){
+        SphereGroup(float maxTiltDegrees, float offsetFactor, float scrollOffsetFactor){
             this.maxTiltDegrees = maxTiltDegrees;
             this.offsetFactor = offsetFactor;
+            this.scrollOffsetFactor = scrollOffsetFactor;
             touchable = Touchable.childrenOnly;
         }
 
@@ -1088,13 +1251,14 @@ public class TriMailDialog{
             }
         }
 
-        /** 根据鼠标相对屏幕中心的方向与距离更新目标倾斜角/偏移量，并平滑逼近。 */
+        /** 根据鼠标相对屏幕中心的方向与距离更新目标倾斜角/偏移量，并更新列表滚动驱动的竖直滑动，随后平滑逼近。 */
         private void updateTilt(float delta){
             float sw = Core.graphics.getWidth(), sh = Core.graphics.getHeight();
             targetYaw = 0f;
             targetPitch = 0f;
             targetShiftX = 0f;
             targetShiftY = 0f;
+            targetScrollShiftY = 0f;
             if(sw > 0f && sh > 0f && Core.input != null){
                 int mx = Core.input.mouseX(), my = Core.input.mouseY();
                 // 指针在窗口内才驱动变形；离开窗口时目标为 0，自动回正
@@ -1119,23 +1283,44 @@ public class TriMailDialog{
                     }
                 }
             }
+            if(scrollOffsetFactor > 0f && listTable != null && sh > 0f){
+                float velocity = listTable.scrollVelocity();
+                float fullSpeed = Math.max(1f, sh * SPHERE_SCROLL_FULL_SPEED_FACTOR);
+                float speedNorm = Mathf.clamp(velocity / fullSpeed, -1f, 1f);
+                // 速度为正 = 内容向上滚 → 贴图层向下滑（屏幕坐标 y 向上，因此偏移取负）；反向滚动同理
+                targetScrollShiftY = -speedNorm * scrollOffsetFactor;
+            }
             if(delta <= 0f) return;
             float t = 1f - (float)Math.exp(-SPHERE_TILT_SMOOTH_SPEED * delta);
             yaw = Mathf.lerp(yaw, targetYaw, t);
             pitch = Mathf.lerp(pitch, targetPitch, t);
             shiftX = Mathf.lerp(shiftX, targetShiftX, t);
             shiftY = Mathf.lerp(shiftY, targetShiftY, t);
+            float st = 1f - (float)Math.exp(-SPHERE_SCROLL_SHIFT_SMOOTH_SPEED * delta);
+            scrollShiftY = Mathf.lerp(scrollShiftY, targetScrollShiftY, st);
             if(Math.abs(yaw - targetYaw) < 0.00002f) yaw = targetYaw;
             if(Math.abs(pitch - targetPitch) < 0.00002f) pitch = targetPitch;
             if(Math.abs(shiftX - targetShiftX) < 0.00002f) shiftX = targetShiftX;
             if(Math.abs(shiftY - targetShiftY) < 0.00002f) shiftY = targetShiftY;
+            if(Math.abs(scrollShiftY - targetScrollShiftY) < 0.00002f) scrollShiftY = targetScrollShiftY;
         }
 
         private boolean hasTransform(){
             return transitionActive
                 || Math.abs(transitionOffset) > 0.00001f || Math.abs(transitionPitch) > 0.00001f
                 || Math.abs(yaw) > 0.0001f || Math.abs(pitch) > 0.0001f
-                || Math.abs(shiftX) > 0.00002f || Math.abs(shiftY) > 0.00002f;
+                || Math.abs(shiftX) > 0.00002f || Math.abs(shiftY) > 0.00002f
+                || Math.abs(scrollShiftY) > 0.00002f;
+        }
+
+        /** 本层在屏幕水平方向的最终像素偏移（鼠标偏移，单位屏幕像素）。 */
+        private float screenOffsetX(float shortSide){
+            return shiftX * shortSide;
+        }
+
+        /** 本层在屏幕竖直方向的最终像素偏移（鼠标偏移 + 滚动滑动 + 过渡偏移；正值向上）。 */
+        private float screenOffsetY(float shortSide, float screenHeight){
+            return (shiftY + scrollShiftY) * shortSide + transitionOffset * screenHeight;
         }
 
         private float cameraDistance(){
@@ -1155,8 +1340,8 @@ public class TriMailDialog{
             }
 
             float shortSide = Math.min(sw, shH);
-            float offX = shiftX * shortSide;
-            float offY = shiftY * shortSide + transitionOffset * shH;
+            float offX = screenOffsetX(shortSide);
+            float offY = screenOffsetY(shortSide, shH);
 
             int fw = Math.max(1, Core.graphics.getBackBufferWidth());
             int fh = Math.max(1, Core.graphics.getBackBufferHeight());
@@ -1210,8 +1395,8 @@ public class TriMailDialog{
             float sw = Core.graphics.getWidth(), sh = Core.graphics.getHeight();
             if(hasTransform() && sw > 0f && sh > 0f && sphereShader() != null){
                 float shortSide = Math.min(sw, sh);
-                float offX = shiftX * shortSide;
-                float offY = shiftY * shortSide + transitionOffset * sh;
+                float offX = screenOffsetX(shortSide);
+                float offY = screenOffsetY(shortSide, sh);
                 tmp.set(x, y);
                 localToStageCoordinates(tmp);
                 // 正向映射为 project(rotated q) + offset，因此反解前先减去偏移再逆透视
@@ -1340,6 +1525,14 @@ public class TriMailDialog{
         float n = BUTTON_REST_N;
         float m = BUTTON_REST_M;
 
+        // 入场动画：等待 → 淡入显示 → m/n 从 (0,1) 平滑弹起到目标值
+        private boolean entranceActive;
+        /** 0=等待开始，1=逐渐显示，2=弹起 m/n。 */
+        private int entrancePhase;
+        private float entranceDelay, entranceTimer;
+        /** 显示阶段完成前禁止命中，避免点击到尚未显示的按钮。 */
+        private boolean interactive = true;
+
         SideButton(String name){
             this.name = name;
             mask = loadButtonMask(name);
@@ -1388,10 +1581,70 @@ public class TriMailDialog{
         @Override
         public void act(float delta){
             super.act(delta);
-            if(updateAnim(delta)){
+            if(entranceActive){
+                updateEntrance(delta);
+            }else if(updateAnim(delta)){
                 invalidate();
             }
             updateBackColor(delta);
+        }
+
+        /** 开始入场：先隐藏并把 m、n 置为初始值 (0, 1)，延迟到点后淡入显示，再平滑弹起。 */
+        void startEntrance(float delay){
+            entranceActive = true;
+            entrancePhase = 0;
+            entranceDelay = Math.max(0f, delay);
+            entranceTimer = 0f;
+            interactive = false;
+            hovered = false;
+            pressed = false;
+            n = 1f;
+            m = 0f;
+            color.a = 0f;
+            invalidate();
+        }
+
+        /** 入场动画推进：淡入阶段只改变整体透明度；显示完成后 m/n 从 (0,1) 缓动到常态/接通值。 */
+        private void updateEntrance(float delta){
+            if(entrancePhase == 0){
+                entranceDelay -= delta;
+                if(entranceDelay > 0f) return;
+                entranceTimer = -entranceDelay;
+                entranceDelay = 0f;
+                entrancePhase = 1;
+            }else{
+                entranceTimer += delta;
+            }
+
+            if(entrancePhase == 1){
+                float fadeDuration = Math.max(0.0001f, anim(BUTTON_ENTRANCE_FADE_DURATION));
+                float t = Mathf.clamp(entranceTimer / fadeDuration, 0f, 1f);
+                color.a = Interp.pow2Out.apply(t);
+                if(t >= 1f){
+                    color.a = 1f;
+                    interactive = true;
+                    entrancePhase = 2;
+                    entranceTimer = 0f;
+                }
+            }
+
+            if(entrancePhase == 2){
+                float popDuration = Math.max(0.0001f, anim(BUTTON_ENTRANCE_POP_DURATION));
+                float t = Mathf.clamp(entranceTimer / popDuration, 0f, 1f);
+                float eased = Interp.pow3Out.apply(t);
+                float targetN = active ? BUTTON_ACTIVE_N : BUTTON_REST_N;
+                float targetM = active ? BUTTON_ACTIVE_M : BUTTON_REST_M;
+                n = Mathf.lerp(1f, targetN, eased);
+                m = Mathf.lerp(0f, targetM, eased);
+                invalidate();
+                if(t >= 1f){
+                    n = targetN;
+                    m = targetM;
+                    entranceActive = false;
+                    entrancePhase = 0;
+                    invalidate();
+                }
+            }
         }
 
         /** 将 -back 贴图颜色设为当前 activeBlend 对应的灰度；alpha 始终保持 BUTTON_BACK_ALPHA。 */
@@ -1440,7 +1693,7 @@ public class TriMailDialog{
 
         @Override
         public Element hit(float x, float y, boolean touchable){
-            if(!visible) return null;
+            if(!visible || !interactive) return null;
             if(touchable && this.touchable != Touchable.enabled) return null;
             return hitButton(x, y) ? this : null;
         }
@@ -1527,6 +1780,13 @@ public class TriMailDialog{
             }
         }
 
+        /** 启动按钮组入场：按数组顺序（左列从上到下，再右列从上到下）依次错峰淡入并弹起。 */
+        void startEntrance(){
+            for(int i = 0; i < buttons.length; i++){
+                buttons[i].startEntrance(anim(BUTTON_ENTRANCE_STAGGER * i));
+            }
+        }
+
         /** 筛选模式改变时就地更新各按钮的接通标记；不重建按钮，保留 hovered/pressed 与当前 m、n 动画。 */
         void syncActiveStates(){
             for(SideButton button : buttons){
@@ -1572,62 +1832,240 @@ public class TriMailDialog{
     }
 
     /**
-     * 列表两侧装饰线 + 状态三角覆盖层：放在内容层最底部（列表卡片之下），
-     * 因此会随内容组一起经过天球透视倾斜/偏移。
+     * 装饰线覆盖层：既用于 -line（连同跟随它的两枚 -tri），也用于 -line2（仅背景线）。
+     * 每一层各自放在独立的 {@link SphereGroup} 中，以获得不同强度的天球透视效果。
      *
-     * <p>-line 贴图先缩放为屏幕大小，再居中缩放 0.9 倍，透明度 0.7；
-     * 左、右两枚 -tri 贴图沿贴图中实测的左右曲线移动并始终指向屏幕中心：
+     * <p>-line / -line2 贴图直接缩放为屏幕大小，仅通过透明度（-line 0.7 / -line2 0.5）呈现；
+     * -line 层上的左、右两枚 -tri 沿实测曲线移动并始终垂直于当前曲线切线指向屏幕中心：
      * <ul>
      *   <li>左侧 -tri：默认停在左曲线中间；列表滚动时按滚动速度大小与方向沿曲线上下偏移，
      *       滚动停止后平滑回到中间，反映滚动方向与速度；</li>
      *   <li>右侧 -tri：默认停在右曲线最上端；随列表滚动位置（与滚动条相同）从最上端移动到最下端。</li>
      * </ul>
+     *
+     * <p>入场动画：开始时先隐藏；收到开始信号并等待后，线贴图以屏幕中心为缩放中心从小到大平滑放大、
+     * 透明度从 0 变到目标值；-line 到位后 -tri 才在默认位置平滑淡入，避免内容列表快速滚入时跟着快速移动。
      */
-    private static class TmailFrameOverlay extends WidgetGroup{
-        final TextureRegion lineRegion = TriDrawIcon.tex("Tmail/TmailMenu-line");
+    private static class TmailLineOverlay extends WidgetGroup{
+        final boolean withTris;
+        final TextureRegion lineRegion;
+        final float targetAlpha;
         final TextureRegion triRegion = TriDrawIcon.tex("Tmail/TmailMenu-tri");
         final Vec2 tmp = new Vec2();
         final Vec2 tmpNormal = new Vec2();
 
-        TmailFrameOverlay(){
+        // 入场/退场动画状态：默认全部为完成态（用于非“打开界面”的页面重建）
+        private boolean entranceQueued;
+        private boolean entranceActive;
+        private float entranceDelay, entranceTimer;
+        private float entranceScale = 1f;
+        private float entranceAlpha = 1f;
+        private float triReveal = 1f;
+
+        // 刷新退场：以屏幕中心为原点等比放大并淡出；tri 冻结位置更快渐隐
+        private boolean exitActive;
+        private float exitElapsed, exitDuration;
+        private float exitScaleFrom, exitScaleTo;
+        private float exitAlphaFrom;
+        private float exitTriFrom, exitTriDuration;
+        private Runnable exitDone;
+        private boolean triFrozen;
+        private float frozenLeftP = 0.5f, frozenRightP = 0f;
+
+        TmailLineOverlay(boolean withTris, String lineTexture, float targetAlpha){
+            this.withTris = withTris;
+            this.lineRegion = TriDrawIcon.tex(lineTexture);
+            this.targetAlpha = targetAlpha;
             touchable = Touchable.disabled;
+        }
+
+        /** 打开界面或刷新重播前先隐藏，等内容组真正开始入场后再调用 {@link #startEntrance(float)} 启动延迟计时。 */
+        void prepareEntrance(){
+            entranceQueued = true;
+            entranceActive = false;
+            exitActive = false;
+            exitDone = null;
+            triFrozen = false;
+            entranceDelay = 0f;
+            entranceTimer = 0f;
+            entranceScale = FRAME_ENTRANCE_START_SCALE;
+            entranceAlpha = 0f;
+            triReveal = 0f;
+        }
+
+        boolean isEntranceQueued(){
+            return entranceQueued;
+        }
+
+        /** 启动入场：等待 delay 秒后开始放大淡入；-line 到位后继续播 -tri 的平滑显示。 */
+        void startEntrance(float delay){
+            exitActive = false;
+            exitDone = null;
+            triFrozen = false;
+            if(!entranceQueued){
+                entranceScale = FRAME_ENTRANCE_START_SCALE;
+                entranceAlpha = 0f;
+                triReveal = 0f;
+            }
+            entranceQueued = false;
+            entranceActive = true;
+            entranceDelay = Math.max(0f, delay);
+            entranceTimer = 0f;
+        }
+
+        /**
+         * 启动刷新退场：line 以屏幕中心为原点从当前缩放放大到 endScale、透明度淡到 0；
+         * -line 上的 -tri 在 triFadeDuration 内保持当前曲线位置渐隐，不再跟随列表滚动。
+         */
+        void startExit(float duration, float endScale, float triFadeDuration, Runnable onDone){
+            entranceQueued = false;
+            entranceActive = false;
+            exitActive = true;
+            exitElapsed = 0f;
+            exitDuration = Math.max(0.0001f, duration);
+            exitScaleFrom = entranceScale;
+            exitScaleTo = Math.max(exitScaleFrom, endScale);
+            exitAlphaFrom = entranceAlpha;
+            exitTriFrom = triReveal;
+            exitTriDuration = Mathf.clamp(triFadeDuration, 0.0001f, exitDuration);
+            exitDone = onDone;
+
+            // 冻结 tri 退场起点位置：若 tri 尚未完全显示则使用默认位置，否则取当前实时位置
+            float h = getHeight();
+            if(!triFrozen){
+                if(triReveal >= 1f && listTable != null){
+                    frozenLeftP = liveLeftP(h);
+                    frozenRightP = liveRightP();
+                }else{
+                    frozenLeftP = 0.5f;
+                    frozenRightP = 0f;
+                }
+            }
+            triFrozen = withTris;
+        }
+
+        @Override
+        public void act(float delta){
+            super.act(delta);
+            if(exitActive) updateExit(delta);
+            if(entranceActive) updateEntrance(delta);
+        }
+
+        private void updateExit(float delta){
+            exitElapsed += delta;
+            float t = Mathf.clamp(exitElapsed / exitDuration, 0f, 1f);
+            // 线性放大：t=0.5 时缩放量正好过半
+            entranceScale = Mathf.lerp(exitScaleFrom, exitScaleTo, t);
+            // 透明度更快归零：缩放进度到 FRAME_REFRESH_EXIT_FADE_PORTION（一半左右）时已经为 0
+            float fadeT = Mathf.clamp(t / FRAME_REFRESH_EXIT_FADE_PORTION, 0f, 1f);
+            entranceAlpha = exitAlphaFrom * (1f - Interp.pow2In.apply(fadeT));
+            if(withTris){
+                // tri 比 line 更快渐隐，且位置在 startExit 时已冻结
+                float tt = Mathf.clamp(exitElapsed / exitTriDuration, 0f, 1f);
+                triReveal = exitTriFrom * (1f - Interp.pow2Out.apply(tt));
+            }
+            if(t >= 1f){
+                entranceScale = exitScaleTo;
+                entranceAlpha = 0f;
+                triReveal = 0f;
+                exitActive = false;
+                triFrozen = false;
+                Runnable callback = exitDone;
+                exitDone = null;
+                if(callback != null) callback.run();
+            }
+        }
+
+        private void updateEntrance(float delta){
+            if(entranceDelay > 0f){
+                entranceDelay -= delta;
+                if(entranceDelay > 0f) return;
+                entranceTimer = -entranceDelay;
+                entranceDelay = 0f;
+            }else{
+                entranceTimer += delta;
+            }
+
+            float lineDuration = Math.max(0.0001f, anim(FRAME_ENTRANCE_DURATION));
+            float t = Mathf.clamp(entranceTimer / lineDuration, 0f, 1f);
+            entranceScale = Mathf.lerp(FRAME_ENTRANCE_START_SCALE, 1f, Interp.pow3Out.apply(t));
+            entranceAlpha = Interp.pow2Out.apply(t);
+
+            if(t < 1f) return;
+            entranceScale = 1f;
+            entranceAlpha = 1f;
+
+            if(withTris){
+                float triDuration = Math.max(0.0001f, anim(FRAME_TRI_REVEAL_DURATION));
+                float tt = Mathf.clamp((entranceTimer - lineDuration) / triDuration, 0f, 1f);
+                triReveal = Interp.pow2Out.apply(tt);
+                if(tt >= 1f){
+                    triReveal = 1f;
+                    triFrozen = false;
+                    entranceActive = false;
+                }
+            }else{
+                entranceActive = false;
+            }
         }
 
         @Override
         public void draw(){
             float w = getWidth(), h = getHeight();
             if(w <= 1f || h <= 1f) return;
+            if(entranceAlpha <= 0.001f && (!withTris || triReveal <= 0.001f)) return;
 
-            float lineW = w * FRAME_LINE_SCALE, lineH = h * FRAME_LINE_SCALE;
-            float lineX = x + (w - lineW) / 2f;
-            float lineY = y + (h - lineH) / 2f;
+            float lineX = x, lineY = y;
+            float lineW = w, lineH = h;
+            float centerX = x + w / 2f, centerY = y + h / 2f;
 
             Color cur = Draw.getColor();
             float cr = cur.r, cg = cur.g, cb = cur.b, ca = cur.a;
 
-            Draw.color(1f, 1f, 1f, FRAME_LINE_ALPHA);
-            Draw.rect(lineRegion, lineX + lineW / 2f, lineY + lineH / 2f, lineW, lineH);
-
-            float leftP = 0.5f;
-            float rightP = 0f;
-            if(listTable != null){
-                rightP = listTable.scrollProgress();
-                float fullSpeed = Math.max(1f, h * LEFT_TRI_FULL_SPEED_FACTOR);
-                float speedNorm = Mathf.clamp(listTable.scrollVelocity() / fullSpeed, -1f, 1f);
-                // 滚动量为正时卡片向上移动，左侧三角也沿曲线向上（p 减小）
-                leftP = 0.5f - speedNorm * LEFT_TRI_MAX_TRAVEL;
+            if(entranceAlpha > 0.001f){
+                float drawW = w * entranceScale, drawH = h * entranceScale;
+                Draw.color(1f, 1f, 1f, targetAlpha * entranceAlpha);
+                Draw.rect(lineRegion, centerX, centerY, drawW, drawH);
             }
 
-            float triSize = Math.min(w, h) * FRAME_TRI_SIZE_FACTOR;
-            Draw.color(1f, 1f, 1f, 1f);
+            if(withTris && triReveal > 0.001f){
+                float leftP = 0.5f;
+                float rightP = 0f;
+                if(triFrozen){
+                    // 刷新退场：保持渐隐起点位置，避免列表滚出导致三角跟着速度乱动
+                    leftP = frozenLeftP;
+                    rightP = frozenRightP;
+                }else if(triReveal >= 1f && listTable != null){
+                    // -tri 显示过程中固定在默认位置；完全显示后（此时内容列表通常已入场完毕）才跟随列表状态
+                    leftP = liveLeftP(h);
+                    rightP = liveRightP();
+                }
 
-            curvePoint(lineX, lineY, lineW, lineH, true, leftP, tmp);
-            drawCurveTri(lineX, lineY, lineW, lineH, true, leftP, triSize);
+                float triSize = Math.min(w, h) * FRAME_TRI_SIZE_FACTOR * FRAME_TRI_SCALE;
+                Draw.color(1f, 1f, 1f, triReveal);
 
-            curvePoint(lineX, lineY, lineW, lineH, false, rightP, tmp);
-            drawCurveTri(lineX, lineY, lineW, lineH, false, rightP, triSize);
+                curvePoint(lineX, lineY, lineW, lineH, true, leftP, tmp);
+                drawCurveTri(lineX, lineY, lineW, lineH, true, leftP, triSize);
+
+                curvePoint(lineX, lineY, lineW, lineH, false, rightP, tmp);
+                drawCurveTri(lineX, lineY, lineW, lineH, false, rightP, triSize);
+            }
 
             Draw.color(cr, cg, cb, ca);
+        }
+
+        /** 左三角实时曲线参数：默认曲线中点，按列表滚动速度大小与方向上下偏移。 */
+        private float liveLeftP(float h){
+            if(listTable == null) return 0.5f;
+            float fullSpeed = Math.max(1f, h * LEFT_TRI_FULL_SPEED_FACTOR);
+            float speedNorm = Mathf.clamp(listTable.scrollVelocity() / fullSpeed, -1f, 1f);
+            // 滚动量为正时卡片向上移动，左侧三角也沿曲线向上（p 减小）
+            return 0.5f - speedNorm * LEFT_TRI_MAX_TRAVEL;
+        }
+
+        /** 右三角实时曲线参数：随列表滚动进度从最上端（0）移动到最下端（1）。 */
+        private float liveRightP(){
+            return listTable != null ? listTable.scrollProgress() : 0f;
         }
 
         /** 按曲线参数 p（0=最上端，1=最下端）在装饰线贴图的实测曲线上取点（返回覆盖层局部坐标）。 */
