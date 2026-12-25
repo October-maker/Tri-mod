@@ -163,7 +163,7 @@ public class TriTermWindow{
         Core.scene.root.addChild(root);
         Core.scene.root.addChild(resizer);
 
-        appendRaw("输入 help 查看命令；F7 或 Ctrl+Alt+F8 开关终端（设置→控制可改热键）；Ctrl+Alt+左键选择 @ 引用\n\n");
+        appendRaw("Input \"help\" to view commands. \n Ctrl + Alt + LeftButton to use @\n\n");
         loginAs(defaultLoginName());
     }
 
@@ -184,9 +184,8 @@ public class TriTermWindow{
     private void loginAs(String name){
         session.setUser(name);
         TriTermFs.ensureHome(session.user);
-        appendRaw("Welcome to Tri Linux (Mindustry 160.8)\n");
-        appendRaw("Last login: " + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")) + "\n");
-        appendRaw(session.user + " 已登录（" + (session.isRoot() ? "uid=0, root" : "普通用户") + "）；输入 help 查看命令。\n\n");
+        appendRaw("Welcome to Tri Linux\n");
+        appendRaw(session.user + " is logged in\n\n");
         updateTitle();
         updatePrompt();
     }

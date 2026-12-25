@@ -51,20 +51,6 @@ tasks.named("compileJava"){
     finalizedBy "commitBuildId"
 }
 
-// TriVCS raw 增量同步索引：每次打包前扫描 tmail/ 全部文件（含 README、PNG 贴图），生成 tmail/.trivcs-index.json。
-// 单独运行：java tools/TriVcsIndex.java tmail ；校验是否最新：加 --check。
-def trivcsIndexTool = file("tools/TriVcsIndex.java")
-tasks.register("trivcsIndex", Exec){
-    group = "build"
-    description = "Regenerates tmail/.trivcs-index.json for TriVCS raw incremental pull"
-    commandLine javaExecutable.absolutePath, trivcsIndexTool.absolutePath, file("tmail").absolutePath
-    outputs.upToDateWhen{ false }
-}
-
-tasks.named("jar"){
-    dependsOn "trivcsIndex"
-}
-
 //java 8 backwards compatibility flag
 allprojects{
     tasks.withType(JavaCompile){

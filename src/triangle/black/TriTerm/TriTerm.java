@@ -11,8 +11,6 @@ import mindustry.game.EventType.ClientLoadEvent;
 import mindustry.game.EventType.Trigger;
 import mindustry.game.EventType.WorldLoadEvent;
 import triangle.black.TriDebugMode;
-import triangle.black.TriTerm.vcs.core.VcsHash;
-import triangle.black.TriTerm.vcs.core.VcsObject;
 
 /**
  * TriTerm 的入口与全局状态。
@@ -120,8 +118,7 @@ public class TriTerm{
                     "chmod u+w " + path, "chmod u:someone+rwx " + path, "getfacl " + path,
                     "setfacl -m u:someone:rw " + path, "getfacl " + path,
                     "chmod u+x /dev/buildings", "chmod 755 /dev/buildings", "sudo ls /",
-                    "tri --version", "pacman",
-                    "vcs", "vcs help", "vcs list", "vcs test", "git help", "git clone", "grep trivcs /etc/passwd"
+                    "tri --version", "pacman"
                 );
                 for(String cmd : cmds){
                     TriTermDispatch.Result r = TriTermDispatch.exec(test, cmd);
@@ -168,9 +165,6 @@ public class TriTerm{
                 TriTermDispatch.Result afterAcl = TriTermDispatch.exec(someone, "echo false > " + path + "/enabled");
                 arc.util.Log.info("[TriTermTest] someone-rw -> @ : @", afterAcl.code,
                     afterAcl.output == null ? "" : afterAcl.output.replace("\n", " | "));
-                TriTermDispatch.Result pullDenied = TriTermDispatch.exec(someone, "git pull tmail");
-                arc.util.Log.info("[TriTermTest] someone-pull-denied -> @ : @", pullDenied.code,
-                    pullDenied.output == null ? "" : pullDenied.output.replace("\n", " | "));
                 TriTermDispatch.exec(test, "setfacl -m u:someone:rwx " + path);
                 TriTermDispatch.Result afterAclX = TriTermDispatch.exec(someone, "echo false > " + path + "/enabled");
                 arc.util.Log.info("[TriTermTest] someone-rwx -> @ : @", afterAclX.code,
@@ -180,62 +174,6 @@ public class TriTerm{
                     Vars.content.getByName(mindustry.ctype.ContentType.item, "三角三边技术-投影基质"),
                     Vars.content.getByName(mindustry.ctype.ContentType.unit, "三角三边技术-effectors"));
                 runVfsSelfTest(path, uiTable);
-                runVcsSelfTest();
-                if(Boolean.getBoolean("tri.vcs.liveTest")){
-                    Thread live = new Thread(() -> {
-                        try{
-                            triangle.black.TriTerm.vcs.access.VcsPrincipal svc =
-                                triangle.black.TriTerm.vcs.access.VcsPrincipal.service(
-                                    triangle.black.TriTerm.vcs.access.VcsPrincipal.SERVICE_TRIVCS);
-                            long maxBytes = triangle.black.TriTerm.vcs.VcsBackends.maxPackBytes();
-                            long t0 = System.currentTimeMillis();
-                            arc.struct.Seq<triangle.black.TMail.TriMail> mails =
-                                triangle.black.TMail.TriTmailRepo.syncAndLoad("tri", maxBytes);
-                            StringBuilder keys = new StringBuilder();
-                            for(triangle.black.TMail.TriMail m : mails){
-                                if(keys.length() > 0) keys.append(',');
-                                keys.append(m.key);
-                            }
-                            arc.util.Log.info("[VcsLiveTest] tri syncAndLoad mails=@ ms=@ keys=@",
-                                mails.size, System.currentTimeMillis() - t0, keys);
-                            if(Boolean.getBoolean("tri.vcs.liveSystemTest")
-                                && triangle.black.TriTerm.vcs.VcsBackends.system().isAvailable()){
-                                try{
-                                    long t1 = System.currentTimeMillis();
-                                    triangle.black.TriTerm.vcs.VcsEngine.PullResult sys =
-                                        triangle.black.TriTerm.vcs.VcsBackends.system().pull(
-                                            svc, triangle.black.TriTerm.vcs.VcsRemote.tmail(), maxBytes, null);
-                                    arc.util.Log.info("[VcsLiveTest] system pull updated=@ files=@ msg=@ ms=@",
-                                        sys.updated, sys.fileCount, sys.message, System.currentTimeMillis() - t1);
-                                    long t2 = System.currentTimeMillis();
-                                    arc.struct.Seq<triangle.black.TMail.TriMail> again =
-                                        triangle.black.TMail.TriTmailRepo.syncAndLoad("tri", maxBytes);
-                                    arc.util.Log.info("[VcsLiveTest] tri-after-system mails=@ ms=@",
-                                        again.size, System.currentTimeMillis() - t2);
-                                }catch(Throwable sysError){
-                                    arc.util.Log.err("[VcsLiveTest] system step failed", sysError);
-                                }
-                            }
-                            Core.app.post(() -> triangle.black.TMail.TriModInfo.refresh(true));
-                            Thread.sleep(600);
-                            long deadline = System.currentTimeMillis() + 90000;
-                            while(triangle.black.TMail.TriModInfo.isRefreshing() && System.currentTimeMillis() < deadline){
-                                Thread.sleep(100);
-                            }
-                            Thread.sleep(600);
-                            int info = 0;
-                            for(triangle.black.TMail.TriMail m : triangle.black.TMail.TriInbox.all()){
-                                if(m.key != null && m.key.startsWith("modinfo-")) info++;
-                            }
-                            arc.util.Log.info("[VcsLiveTest] TriModInfo.refresh refreshing=@ infoMails=@",
-                                triangle.black.TMail.TriModInfo.isRefreshing(), info);
-                        }catch(Throwable liveError){
-                            arc.util.Log.err("[VcsLiveTest] failed", liveError);
-                        }
-                    }, "VcsLiveTest");
-                    live.setDaemon(true);
-                    live.start();
-                }
                 ensureWindow();
                 window.show();
                 arc.util.Log.info("[TriTermTest] window user=@ root=@ visible=@ parentIsSceneRoot=@",
@@ -345,123 +283,6 @@ public class TriTerm{
         String out = r.output == null ? "" : r.output.replace("\n", " | ");
         if(out.length() > 260) out = out.substring(0, 260) + "...";
         arc.util.Log.info("[VfsTest] @ -> @ : @", cmd, r.code, out);
-    }
-
-    /** 自检：TriVCS 离线用例（不联网）——权限矩阵、服务账号、delta 还原、对象哈希与仓库锁。 */
-    private static void runVcsSelfTest(){
-        try{
-            TriTermSession root = new TriTermSession();
-            root.setUser(TriTermSession.ROOT_USER);
-            TriTermSession guest = new TriTermSession();
-            guest.setUser("someone");
-            triangle.black.TriTerm.vcs.access.VcsPrincipal pr = triangle.black.TriTerm.vcs.access.VcsPrincipal.ofSession(root);
-            triangle.black.TriTerm.vcs.access.VcsPrincipal pg = triangle.black.TriTerm.vcs.access.VcsPrincipal.ofSession(guest);
-            triangle.black.TriTerm.vcs.access.VcsPrincipal svc = triangle.black.TriTerm.vcs.access.VcsPrincipal.service(
-                triangle.black.TriTerm.vcs.access.VcsPrincipal.SERVICE_TRIVCS);
-            triangle.black.TriTerm.vcs.VcsRemote tmail = triangle.black.TriTerm.vcs.VcsRemote.tmail();
-            triangle.black.TriTerm.vcs.access.VcsPolicy.requirePull(pr, tmail.repoName, tmail.url, tmail.branch);
-            triangle.black.TriTerm.vcs.access.VcsPolicy.requirePull(svc, tmail.repoName, tmail.url, tmail.branch);
-            triangle.black.TriTerm.vcs.access.VcsPolicy.requireRead(pg, tmail.repoName);
-            triangle.black.TriTerm.vcs.access.VcsPolicy.requireRead(svc, tmail.repoName);
-
-            String guestPull = "ALLOWED(bug)";
-            try{
-                triangle.black.TriTerm.vcs.access.VcsPolicy.requirePull(pg, tmail.repoName, tmail.url, tmail.branch);
-            }catch(triangle.black.TriTerm.vcs.VcsException e){
-                guestPull = e.getMessage();
-            }
-            arc.util.Log.info("[VcsTest] guest-manual-pull -> @", guestPull);
-
-            String svcRemote = "ALLOWED(bug)";
-            try{
-                triangle.black.TriTerm.vcs.access.VcsPolicy.requireServicePull(svc, tmail.repoName, "https://example.com/x.git", tmail.branch);
-            }catch(triangle.black.TriTerm.vcs.VcsException e){
-                svcRemote = e.getMessage();
-            }
-            arc.util.Log.info("[VcsTest] service-other-remote -> @", svcRemote);
-
-            String svcConsole = "ALLOWED(bug)";
-            try{
-                triangle.black.TriTerm.vcs.access.VcsPolicy.requireConsole(svc);
-            }catch(triangle.black.TriTerm.vcs.VcsException e){
-                svcConsole = e.getMessage();
-            }
-            arc.util.Log.info("[VcsTest] service-console -> @", svcConsole);
-
-            String passwd = TriTermOwner.passwdLine(root, TriTermOwner.VCS_SERVICE_USER);
-            arc.util.Log.info("[VcsTest] passwd -> @", passwd);
-            String login = "ALLOWED(bug)";
-            try{
-                TriTermSession bad = new TriTermSession();
-                bad.setUser(TriTermOwner.VCS_SERVICE_USER);
-            }catch(IllegalArgumentException e){
-                login = e.getMessage();
-            }
-            arc.util.Log.info("[VcsTest] service-login -> @", login);
-
-            byte[] base = triangle.black.TriTerm.vcs.core.VcsUtil.utf8("hello world");
-            byte[] delta = new byte[]{0x0b, 0x11, (byte)0x91, 0x00, 0x06, 0x06, 't', 'h', 'e', 'r', 'e', ' ',
-                (byte)0x91, 0x06, 0x05};
-            String applied = triangle.black.TriTerm.vcs.core.VcsUtil.str(
-                triangle.black.TriTerm.vcs.core.PackReader.applyDelta(base, delta));
-            arc.util.Log.info("[VcsTest] delta -> @ match=@", applied, "hello there world".equals(applied));
-
-            String emptyBlob = VcsHash.hashObject(
-                VcsObject.BLOB, new byte[0]);
-            arc.util.Log.info("[VcsTest] empty-blob -> @ match=@", emptyBlob,
-                "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391".equals(emptyBlob));
-
-            java.io.File lockFile = new java.io.File(System.getProperty("java.io.tmpdir", "."),
-                "tri-vcs-selftest-" + System.nanoTime() + ".lock");
-            triangle.black.TriTerm.vcs.core.RepoLock l1 = triangle.black.TriTerm.vcs.core.RepoLock.tryAcquire(lockFile);
-            triangle.black.TriTerm.vcs.core.RepoLock l2 = triangle.black.TriTerm.vcs.core.RepoLock.tryAcquire(lockFile);
-            arc.util.Log.info("[VcsTest] lock first=@ second=@ bothGet=@", l1 != null, l2 != null, l1 != null && l2 != null);
-            if(l1 != null) l1.release();
-            if(l2 != null) l2.release();
-            lockFile.delete();
-
-            arc.util.Log.info("[VcsTest] raw-support github=@ other=@",
-                triangle.black.TriTerm.vcs.RawDeltaPull.supports("https://github.com/October-maker/Tri-mod.git"),
-                triangle.black.TriTerm.vcs.RawDeltaPull.supports("https://example.com/x.git"));
-            java.io.File stData = new java.io.File(System.getProperty("java.io.tmpdir", "."),
-                "tri-vcs-selftest-" + System.nanoTime());
-            try{
-                java.io.File stRepo = new java.io.File(new java.io.File(stData, "repos"), "selftest");
-                byte[] content = triangle.black.TriTerm.vcs.core.VcsUtil.utf8("raw delta blob 内容");
-                String blobOid = VcsHash.hashObject(
-                    VcsObject.BLOB, content);
-                triangle.black.TriTerm.vcs.core.ObjectStore.writeLooseBlob(stData, stRepo, blobOid, content);
-                triangle.black.TriTerm.vcs.core.ObjectStore stStore =
-                    new triangle.black.TriTerm.vcs.core.ObjectStore(stRepo);
-                byte[] back = stStore.readBlob(blobOid).data;
-                java.util.List<triangle.black.TriTerm.vcs.core.ObjectStore.SnapshotFile> stFiles = new java.util.ArrayList<>();
-                stFiles.add(new triangle.black.TriTerm.vcs.core.ObjectStore.SnapshotFile("tmail/a.txt", blobOid, 0100644));
-                String snapHead = "0123456789012345678901234567890123456789";
-                triangle.black.TriTerm.vcs.core.SnapshotIndex.write(stData, stRepo, "main", snapHead, stFiles);
-                java.util.List<triangle.black.TriTerm.vcs.core.ObjectStore.SnapshotFile> rd =
-                    triangle.black.TriTerm.vcs.core.SnapshotIndex.read(stRepo, "main", snapHead);
-                boolean wrongHead = triangle.black.TriTerm.vcs.core.SnapshotIndex.read(
-                    stRepo, "main", "1111111111111111111111111111111111111111") == null;
-                arc.util.Log.info("[VcsTest] raw-loose-snapshot hashOk=@ roundtrip=@ wrongHeadRejected=@",
-                    java.util.Arrays.equals(content, back),
-                    rd != null && rd.size() == 1 && "tmail/a.txt".equals(rd.get(0).path), wrongHead);
-            }finally{
-                deleteRecursively(stData);
-            }
-        }catch(Throwable t){
-            arc.util.Log.err("[VcsTest] failed", t);
-        }
-    }
-
-    private static void deleteRecursively(java.io.File f){
-        if(f == null || !f.exists()) return;
-        if(f.isDirectory()){
-            java.io.File[] kids = f.listFiles();
-            if(kids != null){
-                for(java.io.File k : kids) deleteRecursively(k);
-            }
-        }
-        f.delete();
     }
 
     /** 自检用：放一个 MRF 堆叠体，返回坐标；找不到方块返回 none。 */
@@ -602,36 +423,6 @@ public class TriTerm{
 
     private static void ensureWindow(){
         if(window == null) window = new TriTermWindow();
-    }
-
-    /**
-     * 供后台线程回显命令结果：切回渲染线程；终端窗口可见时追加到终端，否则用屏幕提示。
-     * 仅用于后台任务（如 git pull）完成后的异步回显。
-     */
-    public static void appendAsync(String text){
-        if(text == null || text.isEmpty()) return;
-        if(Core.app == null){
-            arc.util.Log.info("[TriTerm] @", text);
-            return;
-        }
-        Core.app.post(new Runnable(){
-            @Override
-            public void run(){
-                try{
-                    if(window != null && window.visible()){
-                        window.appendSystem(text);
-                    }else if(Vars.ui != null){
-                        String line = text.trim();
-                        int nl = line.indexOf('\n');
-                        if(nl >= 0) line = line.substring(0, nl);
-                        if(line.length() > 140) line = line.substring(0, 140) + "...";
-                        Vars.ui.showInfoFade(line);
-                    }
-                }catch(Throwable t){
-                    arc.util.Log.warn("[TriTerm] appendAsync failed: @", t.toString());
-                }
-            }
-        });
     }
 
     /** 应用时间倍率；{@code 1.0} 为原速。 */

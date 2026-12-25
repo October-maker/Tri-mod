@@ -44,14 +44,10 @@ public class TriTermSession{
         setUser(DEFAULT_USER);
     }
 
-    /** 切换登录身份，同时重置家目录、环境变量与队伍。系统服务账号（nologin）不可登录。 */
+    /** 切换登录身份，同时重置家目录、环境变量与队伍。 */
     public void setUser(String name){
         String n = name == null ? "" : name.trim();
-        n = n.isEmpty() ? DEFAULT_USER : n;
-        if(TriTermOwner.isServiceUser(n)){
-            throw new IllegalArgumentException("服务账号不能登录终端: " + n);
-        }
-        user = n;
+        user = n.isEmpty() ? DEFAULT_USER : n;
         home = "/home/" + user;
         cwd = home;
 

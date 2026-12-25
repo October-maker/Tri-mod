@@ -776,10 +776,15 @@ public class TriMailDialog{
             return;
         }
         MailList list = listTable;
+        setLineScrollShiftEnabled(false);
         resetListScroll();
         list.startScrollAnimation(
                 list.topOutScroll(), 0f,
-                anim(CONTENT_ENTER_DURATION), Interp.pow3Out, onRolledIn);
+                anim(CONTENT_ENTER_DURATION), Interp.pow3Out,
+                () -> {
+                    setLineScrollShiftEnabled(true);
+                    if(onRolledIn != null) onRolledIn.run();
+                });
         if(autoStartQueuedLines){
             // 打开界面时的首次内容入场：line 与内容组滑入同时开始，tri 仍在 line 到位后显示；
             // line2 保持相对 line 晚 FRAME_LINE2_EXTRA_DELAY 的节奏。
@@ -790,6 +795,16 @@ public class TriMailDialog{
                 line2Overlay.startEntrance(anim(FRAME_LINE2_EXTRA_DELAY));
             }
         }
+    }
+
+    /**
+     * 临时开关 line / line2（含 tri）天球层的“列表滚动速度驱动滑动”分量。
+     * 内容组入场期间关闭，避免内容列表滑入产生的滚动速度把刚入场的 line 推离屏幕中心；
+     * 鼠标倾斜、鼠标偏移等其他天球效果仍保持生效。
+     */
+    private static void setLineScrollShiftEnabled(boolean enabled){
+        if(lineSphere != null) lineSphere.setScrollShiftEnabled(enabled);
+        if(line2Sphere != null) line2Sphere.setScrollShiftEnabled(enabled);
     }
 
     /** 列表内容替换后回到顶部。 */
@@ -813,6 +828,8 @@ public class TriMailDialog{
         content.clearActions();
         contentPendingOpen = false;
         contentSweepInProgress = true;
+        // 退场优先于尚未完成的入场：恢复 line 的滚动驱动天球效果，避免入场回调被覆盖后一直处于禁用状态。
+        setLineScrollShiftEnabled(true);
         final int token = ++contentAnimToken;
         list.startScrollAnimation(
                 list.currentEffectiveScroll(), list.bottomOutScroll(),
@@ -1025,6 +1042,8 @@ public class TriMailDialog{
             return;
         }
         MailList list = listTable;
+        // 内容组入场期间暂时关闭 line 层的滚动驱动天球滑动，保证 line 入场时保持在屏幕正中心。
+        setLineScrollShiftEnabled(false);
         // 内容组入场期间先隐藏装饰线与三角，避免重建时直接亮着出现
         prepareLineEntranceAnimation();
         resetListScroll();
@@ -1033,7 +1052,11 @@ public class TriMailDialog{
         // 2. 新建完整的内容组列表（创建期间列表已处于屏幕外，不会在屏幕中央闪现）
         populateList(list, shown);
         // 3. 从屏幕上方滑入；line 与列表滑入同时开始（tri 由 line 到位后平滑显示）
-        list.startScrollAnimation(list.topOutScroll(), 0f, anim(CONTENT_ENTER_DURATION), Interp.pow3Out, onRolledIn);
+        list.startScrollAnimation(list.topOutScroll(), 0f, anim(CONTENT_ENTER_DURATION), Interp.pow3Out,
+                () -> {
+                    setLineScrollShiftEnabled(true);
+                    if(onRolledIn != null) onRolledIn.run();
+                });
         playLineEntranceAnimation();
     }
 
@@ -1328,6 +1351,8 @@ public class TriMailDialog{
         private final float offsetFactor;
         /** 列表滚动速度驱动的竖直滑动最大偏移量占屏幕短边的比例；0 表示该层不参与滚动滑动（如按钮组）。 */
         private final float scrollOffsetFactor;
+        /** 是否启用“内容列表滚动速度驱动本层竖直滑动”的天球效果；内容组入场期间 line 层会临时关闭。 */
+        private boolean scrollShiftEnabled = true;
         private FrameBuffer fbo;
         private int fboWidth, fboHeight;
         private float targetYaw, targetPitch;
@@ -1351,6 +1376,16 @@ public class TriMailDialog{
             this.offsetFactor = offsetFactor;
             this.scrollOffsetFactor = scrollOffsetFactor;
             touchable = Touchable.childrenOnly;
+        }
+
+        /** 开关列表滚动驱动的特殊天球滑动；关闭时立即把该分量归零，鼠标倾斜与偏移等其他天球效果不受影响。 */
+        void setScrollShiftEnabled(boolean enabled){
+            if(scrollShiftEnabled == enabled) return;
+            scrollShiftEnabled = enabled;
+            if(!enabled){
+                targetScrollShiftY = 0f;
+                scrollShiftY = 0f;
+            }
         }
 
         @Override
@@ -1435,7 +1470,7 @@ public class TriMailDialog{
                     }
                 }
             }
-            if(scrollOffsetFactor > 0f && listTable != null && sh > 0f){
+            if(scrollShiftEnabled && scrollOffsetFactor > 0f && listTable != null && sh > 0f){
                 float velocity = listTable.scrollVelocity();
                 float fullSpeed = Math.max(1f, sh * SPHERE_SCROLL_FULL_SPEED_FACTOR);
                 float speedNorm = Mathf.clamp(velocity / fullSpeed, -1f, 1f);

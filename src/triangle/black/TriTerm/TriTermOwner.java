@@ -14,54 +14,11 @@ import mindustry.gen.Unit;
  *   <li>普通用户：默认模式下的玩家名称；没有 sudo/su，root 专属操作返回 EPERM。</li>
  *   <li>所有者：方块取 {@link Building#lastAccessed}（空则 root），单位取玩家名。</li>
  *   <li>组：方块与单位都属于 {@code team-<队伍名>}；root 另属 {@code root}，普通用户另属 {@code users}。</li>
- *   <li>系统服务账号：按功能域一个账号（命名 {@code tri}+域名，uid/gid 从 900 起），
- *       仅用于后台服务身份，{@code /bin/nologin} 不可登录；本轮只有 {@code trivcs}（Tmail 同步）。</li>
  * </ul>
  */
 public class TriTermOwner{
 
-    /** TriVCS 同步服务账号（与 {@code VcsPrincipal.SERVICE_TRIVCS} 对应）。 */
-    public static final String VCS_SERVICE_USER = "trivcs";
-    /** 服务账号 uid/gid 起始值。 */
-    public static final int SERVICE_UID_BASE = 900;
-
-    /** 一个系统服务账号的定义（不建实际目录，也不允许 setUser 登录）。 */
-    public static final class ServiceUser{
-        public final String name;
-        public final int uid;
-        public final String gecos;
-        public final String home;
-        public final String shell = "/bin/nologin";
-
-        ServiceUser(String name, int uid, String gecos, String home){
-            this.name = name;
-            this.uid = uid;
-            this.gecos = gecos;
-            this.home = home;
-        }
-    }
-
-    private static final Seq<ServiceUser> SERVICE_USERS = Seq.with(
-        new ServiceUser(VCS_SERVICE_USER, SERVICE_UID_BASE, "TriVCS sync", "/var/lib/tri-vcs")
-    );
-
     private TriTermOwner(){
-    }
-
-    public static boolean isServiceUser(String name){
-        return serviceUser(name) != null;
-    }
-
-    public static ServiceUser serviceUser(String name){
-        if(name == null) return null;
-        for(ServiceUser u : SERVICE_USERS){
-            if(u.name.equals(name)) return u;
-        }
-        return null;
-    }
-
-    public static Seq<ServiceUser> serviceUsers(){
-        return SERVICE_USERS;
     }
 
     public static String ownerName(Building building){
@@ -123,13 +80,10 @@ public class TriTermOwner{
                 out.add(name);
             }
         }
-        for(ServiceUser u : SERVICE_USERS){
-            if(!out.contains(u.name)) out.add(u.name);
-        }
         return out;
     }
 
-    /** 当前会话可见的组：root/users + 当前队伍组 + 各系统服务账号的同名组。 */
+    /** 当前会话可见的组：root/users + 当前队伍组。 */
     public static Seq<String> groups(TriTermSession session){
         Seq<String> out = new Seq<>();
         out.add("root");
@@ -140,17 +94,12 @@ public class TriTermOwner{
                 out.add("team-" + session.team.name);
             }
         }
-        for(ServiceUser u : SERVICE_USERS){
-            if(!out.contains(u.name)) out.add(u.name);
-        }
         return out;
     }
 
     public static int gidOf(String group){
         if("root".equals(group)) return 0;
         if("users".equals(group)) return 1000;
-        ServiceUser su = serviceUser(group);
-        if(su != null) return su.uid;
         if(group != null && group.startsWith("team-")){
             Team team = teamByName(group.substring(5));
             if(team != null) return 2000 + team.id;
@@ -160,10 +109,6 @@ public class TriTermOwner{
 
     /** {@code /etc/passwd} 一行。 */
     public static String passwdLine(TriTermSession session, String name){
-        ServiceUser su = serviceUser(name);
-        if(su != null){
-            return su.name + ":x:" + su.uid + ":" + su.uid + ":" + su.gecos + ":" + su.home + ":" + su.shell;
-        }
         boolean root = TriTermSession.ROOT_USER.equals(name);
         int uid = root ? 0 : 1000;
         int gid = root ? 0 : 1000;
