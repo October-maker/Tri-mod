@@ -378,7 +378,8 @@ public class TriTermFs{
 
     private static Seq<String> binNames(){
         return Seq.with("sh", "ls", "cat", "echo", "grep", "find", "stat", "chmod", "chown", "setfacl", "getfacl",
-                "ps", "pgrep", "kill", "systemctl", "journalctl", "sysctl", "uname", "id", "whoami", "pwd", "cd", "env");
+                "ps", "pgrep", "kill", "systemctl", "journalctl", "sysctl", "uname", "id", "whoami", "pwd", "cd", "env",
+                "vcs", "git");
     }
 
     private static boolean teamActive(Team team){

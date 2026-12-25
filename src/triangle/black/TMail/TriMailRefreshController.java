@@ -24,32 +24,21 @@ import mindustry.ui.dialogs.BaseDialog;
  */
 final class TriMailRefreshController{
 
-    private static Table loadingTable;
+    private static TmailRefreshDotsOverlay loadingDots;
     private static Table statusTable;
     private static boolean transitionActive;
     private static boolean pendingUpdate;
     private static boolean pendingFailure;
 
-    /** 单个字符完整跳落动画时长（秒）。 */
-    private static final float WAVE_DURATION = 0.7f;
-    /** 单字从原位弹到最高点的时间占比。 */
-    private static final float WAVE_RISE = 0.25f;
-    /** 相邻字符的起始延迟（秒）。 */
-    private static final float WAVE_STAGGER = 0.06f;
-    /** 整轮波浪结束后额外静止时间（秒），随后重新触发。 */
-    private static final float WAVE_REST = 0.3f;
-    /** 弹起高度（像素）。 */
-    private static final float WAVE_HEIGHT = 25f;
-
     private TriMailRefreshController(){}
 
     static boolean hasLoading(){
-        return loadingTable != null;
+        return loadingDots != null;
     }
 
     /** 清除加载提示引用（页面 clearChildren 后调用，元素本身已被父节点移除）。 */
     static void clearLoadingReference(){
-        loadingTable = null;
+        loadingDots = null;
     }
 
     /** 收件箱关闭：清掉残留的刷新过渡状态与提示引用，避免旧页面动画被取消后状态卡住。 */
@@ -57,14 +46,14 @@ final class TriMailRefreshController{
         transitionActive = false;
         pendingUpdate = false;
         pendingFailure = false;
-        loadingTable = null;
+        loadingDots = null;
         statusTable = null;
     }
 
     static void removeLoading(){
-        if(loadingTable != null){
-            loadingTable.remove();
-            loadingTable = null;
+        if(loadingDots != null){
+            loadingDots.remove();
+            loadingDots = null;
         }
     }
 
@@ -77,11 +66,10 @@ final class TriMailRefreshController{
     }
 
     /**
-     * 刷新结束后用结果文字替换加载提示：结果停留 1 秒，然后一边渐隐，
-     * 一边让重建后的 content 卡片组从屏幕上方滚入。
+     * 刷新结束后显示结果文字：点阵继续显示在结果文字下方，结果停留 1 秒后移除点阵，
+     * 并就地播放与战役页刷新一致的新列表 + line 入场动画。
      */
     private static void showRefreshResult(boolean success, boolean rebuildContent){
-        removeLoading();
         removeStatus();
 
         BaseDialog inbox = TriMailDialog.inbox;
@@ -104,9 +92,10 @@ final class TriMailRefreshController{
         Time.runTask(30f, () -> {
             if(statusTable != status) return;
 
-            // 文字与 content 同时开始：结果渐隐，重建后的卡片组从屏幕上方滚入。
+            // 点阵保留到新列表与 line 们开始入场前的最后一刻再移除。
+            removeLoading();
             if(rebuildContent){
-                TriMailDialog.build(inbox);
+                TriMailDialog.rebuildListForRefresh();
             }
             status.actions(
                     Actions.alpha(0f, 0.3f, Interp.pow2In),
@@ -135,92 +124,31 @@ final class TriMailRefreshController{
         Table content = TriMailDialog.lastContent;
         if(content == null){
             transitionActive = false;
-            if(loadingTable == null){
+            if(loadingDots == null){
                 showLoadingTable(false);
             }
             return;
         }
 
-        TriMailDialog.animateContentOut(() -> {
+        TriMailDialog.playContentExitAnimation(() -> {
             if(TriMailDialog.lastContent != content) return;
 
-            TriMailDialog.clearPage();
-            transitionActive = false;
             showLoadingTable(false);
+            transitionActive = false;
             finishPending();
         });
     }
 
-    /** 在屏幕右 3/4 处显示加载提示；初次进入时可从右侧滑入。 */
+    /** 在屏幕中央显示一行圆点作为加载提示；点列使用与 line 贴图相同的天球景深参数。 */
     static void showLoadingTable(boolean slideIn){
         removeLoading();
         removeStatus();
         BaseDialog inbox = TriMailDialog.inbox;
         if(inbox == null || !inbox.isShown()) return;
 
-        Table loading = new Table();
-        // 逐字拆分：每个字符独立一个 Label，由各自 update 计算竖直位移；
-        // 相邻字符的相位依次延后，形成从左到右弹起再落回原位的波浪。
-        String text = TriMailDialog.bundle("tri.mail.refreshingLatest").replace("[accent]", "");
-        Table word = new Table();
-        // 使用真实时间的毫秒时钟，而不是 Time.time：
-        // Mindustry 的 Time.delta 以 tick 为单位，Time.time 会随帧率/60Hz 逻辑加速。
-        long waveStart = Time.millis();
-        int charIndex = 0;
-        int charCount = text.codePointCount(0, text.length());
-        // 最后一字开始时间 + 单字动画 + 静止段，构成整轮循环。
-        float cycleDuration = WAVE_DURATION + Math.max(0, charCount - 1) * WAVE_STAGGER + WAVE_REST;
-        for(int i = 0; i < text.length(); ){
-            int codePoint = text.codePointAt(i);
-            i += Character.charCount(codePoint);
-            String glyph = new String(Character.toChars(codePoint));
-            BouncingLabel charLabel = new BouncingLabel("[accent]" + glyph);
-            final int index = charIndex++;
-            charLabel.update(() -> {
-                float cycleTime = ((Time.millis() - waveStart) / 1000f) % cycleDuration;
-                float elapsed = cycleTime - index * WAVE_STAGGER;
-                float y = 0f;
-
-                if(elapsed >= 0f && elapsed <= WAVE_DURATION){
-                    float t = elapsed / WAVE_DURATION;
-                    // 先短促弹起，再用原版 Interp.bounceOut 做自由落体后的阻尼弹跳。
-                    if(t < WAVE_RISE){
-                        y = WAVE_HEIGHT * Interp.pow2Out.apply(t / WAVE_RISE);
-                    }else{
-                        y = WAVE_HEIGHT * (1f - Interp.bounceOut.apply(
-                                (t - WAVE_RISE) / (1f - WAVE_RISE)));
-                    }
-                }
-                charLabel.waveOffset = y;
-            });
-            word.add(charLabel);
-        }
-        loading.add(word)
-                .padLeft(Core.graphics.getWidth() * 0.5f)
-                .center();
-        inbox.cont.add(loading).grow();
-        loadingTable = loading;
-
-        if(!slideIn){
-            inbox.cont.invalidate();
-            return;
-        }
-
-        loading.visible = false;
-        inbox.cont.validate();
-        loading.setLayoutEnabled(false);
-        float targetX = loading.x, targetY = loading.y;
-        float sw = Core.graphics.getWidth();
-
-        Time.runTask(1f, () -> {
-            if(loadingTable != loading || inbox == null || !inbox.isShown()) return;
-
-            loading.setPosition(sw + loading.getWidth(), targetY);
-            loading.visible = true;
-            loading.clearActions();
-            loading.actions(TriMailDialog.moveTo(targetX, targetY,
-                    TriMailDialog.SLIDE_IN_DURATION, Interp.pow2Out));
-        });
+        TmailRefreshDotsOverlay dots = new TmailRefreshDotsOverlay();
+        TriMailDialog.installRefreshDots(dots);
+        loadingDots = dots;
     }
 
     /** 刷新结束（成功或失败）后恢复按钮。 */
@@ -265,29 +193,6 @@ final class TriMailRefreshController{
 
         if(TriMailDialog.inbox != null && TriMailDialog.inbox.isShown() && !TriMailDialog.storyScope){
             showRefreshResult(success, true);
-        }
-    }
-
-    /**
-     * 逐字弹跳专用 Label。
-     *
-     * <p>不使用 Element.translation，而是在 draw 时临时偏移 y。
-     * 这样可以避开 Table/Cell 在布局阶段对子元素位置的覆盖，
-     * 同时不影响 Label 的布局尺寸。
-     */
-    private static class BouncingLabel extends Label{
-        float waveOffset;
-
-        BouncingLabel(CharSequence text){
-            super(text);
-        }
-
-        @Override
-        public void draw(){
-            float oldY = y;
-            y += waveOffset;
-            super.draw();
-            y = oldY;
         }
     }
 }

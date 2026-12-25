@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "prefix": "tmail",
+  "files": [
+    {"path": "README.md", "oid": "4e0fcf4de241bcb68e9b4242db03fbd784574724", "size": 3723, "mode": "100644"},
+    {"path": "letters/info_about/en.json", "oid": "2f05eec83c76b12d5f0afa0b37171f369dd58617", "size": 422, "mode": "100644"},
+    {"path": "letters/info_about/zh_CN.json", "oid": "42b4f90378824c28da76db7987885cd356035342", "size": 392, "mode": "100644"},
+    {"path": "manifest.json", "oid": "c993597ca41efd2c280087b75d5c1462aa62a80d", "size": 133, "mode": "100644"}
+  ]
+}

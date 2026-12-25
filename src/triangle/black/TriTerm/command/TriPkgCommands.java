@@ -61,7 +61,7 @@ public class TriPkgCommands{
         }
 
         out.append(":: Synchronising package databases...\n");
-        out.append(" tri ").append(TriSaveInfo.currentVersion()).append("-").append(BuildInfo.BUILD_ID).append('\n');
+        out.append(" tri ").append(TriSaveInfo.currentVersion()).append("-").append(BuildInfo.buildId()).append('\n');
         out.append(":: Starting full system upgrade...\n");
         if(todo.isEmpty()){
             out.append(" there is nothing to do\n");
@@ -175,7 +175,7 @@ public class TriPkgCommands{
         }
         out.append("Tri ").append(TriSaveInfo.currentVersion()).append('\n');
         if(TriDebugMode.enabled()){
-            out.append("build ").append(BuildInfo.BUILD_ID).append('\n');
+            out.append("build ").append(BuildInfo.buildId()).append('\n');
         }
         return 0;
     }

@@ -33,6 +33,7 @@ public class CoreShellCommands{
         out.append("引用:     @ [-p|-c|path]  Ctrl+Alt+左键选择（点击被拦截）；@/子路径 可拼到任意命令\n");
         out.append("终端:     F7 / Ctrl+Alt+F8（设置→控制页可改热键）\n");
         out.append("存档包:   pacman -Syu | -Syy（root，y/n 确认；重写 .msav 前自动备份）\n");
+        out.append("版本控制: vcs [status|use|path|list|test]（无需 root）  git pull [tmail]（root，后台执行）\n");
         out.append("版本:     tri --version（调试模式显示 build id）\n");
         out.append("Shell:    help clear history exit（关闭窗口）\n\n");
         out.append("root 绕过 ACL；普通用户不可 sudo/su。高风险写入会要求输入 yes。\n");

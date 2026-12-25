@@ -9,6 +9,7 @@ import arc.util.Log;
 import arc.util.Time;
 import arc.util.serialization.Jval;
 import arc.util.serialization.Jval.Jformat;
+import triangle.black.TriTerm.vcs.VcsBackends;
 
 /**
  * 远端模组资讯加载器。
@@ -19,15 +20,20 @@ import arc.util.serialization.Jval.Jformat;
  * tmail/letters/&lt;letter-id&gt;/&lt;locale&gt;.json
  * </pre>
  *
- * <p>只有整份 manifest 及其中全部信件都成功加载后才替换现有资讯；
- * 网络失败、缺文件或非法 id 时保留旧资讯/内置兜底。
+ * <p>主路径：由 {@link TriTmailRepo} 以 trivcs 服务身份通过 TriVCS（或系统 git）拉取仓库后读取快照，
+ * 不按文件大小/扩展名过滤（之后 tmail 目录会包含 README 引用的 PNG 贴图）；
+ * VCS 不可用或失败时回退到 raw.githubusercontent.com（{@link #refreshRaw(boolean)}），
+ * 再不行则保留现有缓存/内置兜底。
+ *
+ * <p>只有整份 manifest 及其中全部信件都成功加载后才替换现有资讯。
  */
 public final class TriModInfo{
 
     private static final String RAW_BASE =
         "https://raw.githubusercontent.com/October-maker/Tri-mod/main/tmail/";
-    private static final long CACHE_TTL_MS = 5 * 60 * 1000L;
-    private static final int MAX_LETTERS = 64;
+    /** 资讯缓存有效期：30 分钟。 */
+    private static final long CACHE_TTL_MS = 30 * 60 * 1000L;
+    static final int MAX_LETTERS = 64;
 
     private static volatile boolean refreshing;
     private static boolean forcedRefresh;
@@ -48,12 +54,13 @@ public final class TriModInfo{
         loadCache();
     }
 
-    /** 资讯页重建时调用；缓存过期才自动刷新。 */
-    public static void refreshIfStale(){
+    /** 资讯页重建/打开时调用；缓存过期才自动刷新。返回当前是否处于刷新加载中。 */
+    public static boolean refreshIfStale(){
         loadCache();
-        if(refreshing) return;
-        if(lastRefresh > 0 && Time.timeSinceMillis(lastRefresh) < CACHE_TTL_MS) return;
+        if(refreshing) return true;
+        if(lastRefresh > 0 && Time.timeSinceMillis(lastRefresh) < CACHE_TTL_MS) return false;
         refresh(false);
+        return true;
     }
 
     /** @param force 手动点击“获取最新资讯”时为 true，忽略 TTL。 */
@@ -65,6 +72,24 @@ public final class TriModInfo{
         forcedRefresh = force;
         TriMailDialog.onModInfoRefreshStarted(force);
 
+        // 在调用线程（渲染线程）读取设置，后台线程只做网络与文件操作
+        final String backendId = VcsBackends.backendId();
+        final long maxBytes = VcsBackends.maxPackBytes();
+        Thread thread = new Thread(() -> {
+            try{
+                Seq<TriMail> mails = TriTmailRepo.syncAndLoad(backendId, maxBytes);
+                Core.app.post(() -> apply(mails));
+            }catch(Throwable t){
+                Log.warn("[TmailRepo] VCS 同步失败，回退 raw（@）: @", t.getClass().getSimpleName(), t.getMessage());
+                Core.app.post(() -> refreshRaw(force));
+            }
+        }, "Tmail-Repo-Sync");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    /** raw.githubusercontent.com 兜底路径：保留原有行为，只在 VCS 路径失败时调用。 */
+    private static void refreshRaw(boolean force){
         Http.get(RAW_BASE + "manifest.json", response -> {
             try{
                 Jval manifest = Jval.read(response.getResultAsString());
@@ -156,7 +181,7 @@ public final class TriModInfo{
         return out;
     }
 
-    private static boolean validPath(String path){
+    static boolean validPath(String path){
         return !path.isEmpty() && !path.startsWith("/") && !path.contains("..")
             && !path.contains("://") && !path.contains("\\");
     }
@@ -186,7 +211,7 @@ public final class TriModInfo{
         }, error -> fetchLetter(path, key, localeIndex + 1, ok, fail));
     }
 
-    private static String[] localeCandidates(){
+    static String[] localeCandidates(){
         String locale = Core.bundle.getLocale().toString();
         if(locale.equals(localeCacheKey) && localeCache != null){
             return localeCache;
@@ -207,7 +232,7 @@ public final class TriModInfo{
         return localeCache;
     }
 
-    private static String safeId(String id){
+    static String safeId(String id){
         String out = id == null ? "letter" : id.replaceAll("[^a-zA-Z0-9_-]", "-");
         return out.isEmpty() ? "letter" : out;
     }
@@ -231,7 +256,7 @@ public final class TriModInfo{
             TriMailDialog.onModInfoRefreshFinished();
             if(success){
                 TriMailDialog.onModInfoUpdated();
-            }else if(wasForced){
+            }else if(wasForced || TriMailRefreshController.hasLoading()){
                 TriMailDialog.onModInfoRefreshFailed();
             }
         });

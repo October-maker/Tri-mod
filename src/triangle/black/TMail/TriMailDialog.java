@@ -110,8 +110,6 @@ public class TriMailDialog{
     private static final float FRAME_TRI_SCALE = 0.7f;
     /** 状态三角的显示尺寸占屏幕短边的比例（1080p 下约 75px，再乘以 FRAME_TRI_SCALE）。 */
     private static final float FRAME_TRI_SIZE_FACTOR = 0.07f;
-    /** 内容组开始入场后，line / line2 / tri 入场动画等待的时间（秒）。 */
-    private static final float FRAME_ENTRANCE_DELAY = 0.3f;
     /** line2 比 line 晚开始入场的时间（秒）。 */
     private static final float FRAME_LINE2_EXTRA_DELAY = 0.1f;
     /** 单条 line 从屏幕中心小尺寸放大到满屏并淡入的时长（秒）。 */
@@ -131,7 +129,7 @@ public class TriMailDialog{
     /** 左侧速度三角相对左曲线中点的最大行程（曲线参数 0~1 的偏移量）。 */
     private static final float LEFT_TRI_MAX_TRAVEL = 0.35f;
     /** 左侧速度三角达到最大行程对应的滚动速度（相对屏幕高度/秒）。 */
-    private static final float LEFT_TRI_FULL_SPEED_FACTOR = 0.9f;
+    private static final float LEFT_TRI_FULL_SPEED_FACTOR = 1.8f;
     /** 列表滚动速度的平滑速度（越大越跟手，但抖动越明显）。 */
     private static final float SCROLL_VELOCITY_SMOOTH_SPEED = 12f;
 
@@ -197,17 +195,17 @@ public class TriMailDialog{
     /** -back 背景贴图的透明度：颜色取信件卡片灰底 {@link #CARD_BG_COLOR}，再用透明度减淡拟合。 */
     private static final float BUTTON_BACK_ALPHA = 0.9f;
     /** 常态：-back 在 d 处，-bottom / -ui 已位于其外侧（保持 n>1、m>0，back 为最下层）。 */
-    private static final float BUTTON_REST_N = 1.025f;
+    private static final float BUTTON_REST_N = 1.035f;
     private static final float BUTTON_REST_M = 0.01f;
     /** 升起状态（鼠标悬停）：m、n 同时扩大，-bottom / -ui 沿射线进一步向外展开。 */
-    private static final float BUTTON_HOVER_N = 1.04f;
+    private static final float BUTTON_HOVER_N = 1.05f;
     private static final float BUTTON_HOVER_M = 0.02f;
     /** 按下状态：m、n 同时缩小（仍保持 n>1、m>0），-bottom / -ui 向屏幕中心方向收拢。 */
-    private static final float BUTTON_PRESS_N = 1.015f;
-    private static final float BUTTON_PRESS_M = 0.008f;
+    private static final float BUTTON_PRESS_N = 1.01f;
+    private static final float BUTTON_PRESS_M = 0.005f;
     /** 接通状态（筛选类按钮当前被选中）：m、n 位于按下与常态之间，表示按键保持“已接通”但未完全弹回常态。 */
     private static final float BUTTON_ACTIVE_N = 1.020f;
-    private static final float BUTTON_ACTIVE_M = 0.009f;
+    private static final float BUTTON_ACTIVE_M = 0.007f;
     /** 接通状态下 -back 贴图平滑变亮到的目标颜色（透明度仍使用 {@link #BUTTON_BACK_ALPHA}）。 */
     private static final Color BUTTON_ACTIVE_BACK_COLOR = Color.valueOf("6A6A6A");
     /** m、n 状态切换与接通变色的平滑速度（越大越跟手）。 */
@@ -329,6 +327,18 @@ public class TriMailDialog{
 
     static Action moveTo(float x, float y, float seconds, Interp interp){
         return Actions.moveTo(x, y, anim(seconds), interp);
+    }
+
+    /** line 贴图左右曲线实际覆盖的横向宽度占贴图宽度的比例（用于约束刷新点列的长度）。 */
+    static float lineCurveVisibleWidthRatio(){
+        float minU = 1f, maxU = 0f;
+        for(float u : LINE_CURVE_LEFT_U){
+            minU = Math.min(minU, u);
+        }
+        for(float u : LINE_CURVE_RIGHT_U){
+            maxU = Math.max(maxU, u);
+        }
+        return Math.max(0f, maxU - minU);
     }
 
     /**
@@ -526,6 +536,59 @@ public class TriMailDialog{
         lastContent = null;
     }
 
+    /**
+     * 进入刷新加载态：保留旧页面结构与两侧按钮组（旧列表和 line / line2 已完成退场），
+     * 将刷新点列挂入与 line 贴图参数相同（倾斜、偏移、滚动滑动系数一致）的天球层。
+     */
+    static void installRefreshDots(TmailRefreshDotsOverlay dots){
+        if(activeDetail != null){
+            activeDetail.clearActions();
+            activeDetail.remove();
+            activeDetail = null;
+        }
+        // 点阵显示期间隐藏旧内容层及其天球容器，避免旧列表因滚动动画结束后回退到 ScrollPane 实际位置而重新露出。
+        if(contentLayer != null){
+            contentLayer.visible = false;
+        }
+        if(contentSphere != null){
+            contentSphere.visible = false;
+        }
+        if(lineSphere != null){
+            lineSphere.add(dots);
+            lineSphere.invalidate();
+            return;
+        }
+
+        // 兜底：若页面大组尚未建立，则直接创建与 line 同参数的天球层挂到对话框内容区。
+        SphereGroup dotsSphere = new SphereGroup(LINE_SPHERE_MAX_TILT_DEGREES, LINE_SPHERE_OFFSET_FACTOR,
+            LINE_SPHERE_SCROLL_SHIFT_FACTOR);
+        dotsSphere.add(dots);
+        lineSphere = dotsSphere;
+        if(inbox != null){
+            inbox.cont.add(dotsSphere).grow();
+        }
+    }
+
+    /**
+     * 模组资讯刷新结束后的列表就地重建：
+     * 保留现有按钮组与页面大组，按当前筛选重新填充列表，并播放与战役页刷新一致的
+     * 新列表滚入 + line / line2 / tri 入场动画。
+     */
+    static void rebuildListForRefresh(){
+        if(inbox == null || !inbox.isShown()) return;
+        if(listTable == null || lastContent == null || contentLayer == null){
+            build(inbox, true);
+            return;
+        }
+        if(activeDetail != null) closeDetail();
+        if(sideButtonLayer != null) sideButtonLayer.syncActiveStates();
+        contentSweepInProgress = false;
+        // 重建顺序：先临时抬高列表滚动位置（置于屏幕外）→ 新建完整内容列表 → 滑入并恢复显示
+        populateAndPlayContentEntrance(lastContent, filteredMails(), null);
+        if(contentLayer != null) contentLayer.visible = true;
+        if(contentSphere != null) contentSphere.visible = true;
+    }
+
     /** 释放内容/装饰线/按钮各层及其倾斜容器的离屏缓冲，避免重建界面或关闭时残留 FBO。 */
     private static void disposePageGroup(){
         if(line2Sphere != null){
@@ -554,12 +617,28 @@ public class TriMailDialog{
 
     /** 重建收件箱内容：按当前筛选模式取出已解锁邮件，以单列卡片列表展示，整个 content 居中于屏幕。 */
     static void build(BaseDialog dlg){
+        build(dlg, false, null);
+    }
+
+    /** 重建界面并可选择播放内容组入场动画（新列表滚入，停稳后 line / tri / line2 入场）。 */
+    static void build(BaseDialog dlg, boolean animateContentEntrance){
+        build(dlg, animateContentEntrance, null);
+    }
+
+    private static void build(BaseDialog dlg, boolean animateContentEntrance, Runnable onRolledIn){
         TriMailRefreshController.removeLoading();
         clearPage();
         Seq<TriMail> all = TriInbox.unlocked(storyScope);
+        Seq<TriMail> shown = mailsForFilter(all, currentFilter);
         Table content = createPage(dlg);
-        populateList(listTable, mailsForFilter(all, currentFilter));
-        startContentRollIn(content);
+        if(animateContentEntrance){
+            populateAndPlayContentEntrance(content, shown, onRolledIn);
+        }else{
+            resetListScroll();
+            listTable.holdTemporaryScroll(listTable.topOutScroll());
+            populateList(listTable, shown);
+            startContentRollIn(content, onRolledIn);
+        }
         if(!storyScope) TriModInfo.refreshIfStale();
     }
 
@@ -571,7 +650,6 @@ public class TriMailDialog{
     private static void startOpeningSequence(){
         TriMailRefreshController.removeLoading();
         Table content = createPage(inbox);
-        MailList list = listTable;
 
         if(sideButtonLayer != null){
             sideButtonLayer.startEntrance();
@@ -579,6 +657,15 @@ public class TriMailDialog{
         // line / line2 先处于隐藏初始状态，等内容组真正开始入场后再启动等待计时
         if(lineOverlay != null) lineOverlay.prepareEntrance();
         if(line2Overlay != null) line2Overlay.prepareEntrance();
+
+        // 模组资讯页初次打开若触发远端刷新，直接从点阵加载页开始，不先播放旧内容列表入场。
+        boolean openingRefresh = !storyScope && TriModInfo.refreshIfStale();
+        if(openingRefresh){
+            contentAnimToken++;
+            contentPendingOpen = false;
+            TriMailRefreshController.showLoadingTable(false);
+            return;
+        }
 
         contentAnimToken++;
         contentPendingOpen = true;
@@ -590,12 +677,9 @@ public class TriMailDialog{
                     if(token != contentAnimToken || !contentPendingOpen || lastContent != content
                             || inbox == null || !inbox.isShown()) return;
                     contentPendingOpen = false;
-                    populateList(list, filteredMails());
-                    startContentRollIn(content);
+                    populateAndPlayContentEntrance(content, filteredMails(), null);
                 })
         );
-
-        if(!storyScope) TriModInfo.refreshIfStale();
     }
 
     /** 新建内容层 + 列表空壳 + 两侧按钮层，并挂到页面上；此时 MailList 尚未填充卡片。 */
@@ -677,6 +761,16 @@ public class TriMailDialog{
      * @param onRolledIn 新列表完全滚入并停稳后的回调（刷新键流程用于在此之后重播 line 入场）
      */
     private static void startContentRollIn(Table content, Runnable onRolledIn){
+        startContentRollIn(content, onRolledIn, true);
+    }
+
+    /**
+     * 通过调整列表的滚动程度，让新列表从屏幕上方沿摩天轮椭圆轨迹向下滚入。
+     *
+     * @param autoStartQueuedLines 为 true 时沿用打开界面流程：滚入开始后延迟启动已排队的 line 入场；
+     *                             为 false 时保持隐藏，由外层在列表停稳后显式播放 line 入场（刷新/筛选重建共用）
+     */
+    private static void startContentRollIn(Table content, Runnable onRolledIn, boolean autoStartQueuedLines){
         if(listTable == null || lastContent != content){
             if(onRolledIn != null) onRolledIn.run();
             return;
@@ -686,12 +780,15 @@ public class TriMailDialog{
         list.startScrollAnimation(
                 list.topOutScroll(), 0f,
                 anim(CONTENT_ENTER_DURATION), Interp.pow3Out, onRolledIn);
-        // 打开界面时的首次内容入场：在内容组开始入场后延迟启动 line / tri / line2 入场
-        if(lineOverlay != null && lineOverlay.isEntranceQueued()){
-            lineOverlay.startEntrance(anim(FRAME_ENTRANCE_DELAY));
-        }
-        if(line2Overlay != null && line2Overlay.isEntranceQueued()){
-            line2Overlay.startEntrance(anim(FRAME_ENTRANCE_DELAY + FRAME_LINE2_EXTRA_DELAY));
+        if(autoStartQueuedLines){
+            // 打开界面时的首次内容入场：line 与内容组滑入同时开始，tri 仍在 line 到位后显示；
+            // line2 保持相对 line 晚 FRAME_LINE2_EXTRA_DELAY 的节奏。
+            if(lineOverlay != null && lineOverlay.isEntranceQueued()){
+                lineOverlay.startEntrance(0f);
+            }
+            if(line2Overlay != null && line2Overlay.isEntranceQueued()){
+                line2Overlay.startEntrance(anim(FRAME_LINE2_EXTRA_DELAY));
+            }
         }
     }
 
@@ -720,6 +817,12 @@ public class TriMailDialog{
         list.startScrollAnimation(
                 list.currentEffectiveScroll(), list.bottomOutScroll(),
                 anim(CONTENT_SWEEP_DURATION), Interp.pow2In,
+                () -> {
+                    // 删除阶段：此时临时滚动偏移仍保持在屏幕外，先删除旧列表；
+                    // 随后再结束临时滚动偏移，避免 ScrollPane 实际滚动位置暴露旧卡片造成闪回。
+                    if(token != contentAnimToken || lastContent != content || listTable != list) return;
+                    clearListContent(list);
+                },
                 () -> {
                     contentSweepInProgress = false;
                     if(token != contentAnimToken || lastContent != content) return;
@@ -758,11 +861,16 @@ public class TriMailDialog{
         return out;
     }
 
-    /** 用给定邮件重建 MailList 的子卡片（同时刷新全局卡片/发件人引用）。 */
-    private static void populateList(MailList list, Seq<TriMail> shown){
+    /** 仅删除当前列表中的卡片与空态提示，保留 MailList 容器本身。 */
+    private static void clearListContent(MailList list){
         list.clearCards();
         cardNodes.clear();
         senderLabels.clear();
+    }
+
+    /** 用给定邮件重建 MailList 的子卡片（同时刷新全局卡片/发件人引用）。 */
+    private static void populateList(MailList list, Seq<TriMail> shown){
+        clearListContent(list);
         if(shown.isEmpty()){
             list.setEmptyLabel(new Label("[#7f8c8d]" + bundle("tri.mail.empty")));
         }else{
@@ -846,7 +954,8 @@ public class TriMailDialog{
 
     /**
      * 就地按当前筛选模式重建列表内容并同步按钮接通状态（保留按钮层与悬停状态）。
-     * 旧列表先整体向下滚出屏幕，结束后才删除旧卡片、填入新列表，并让新列表从屏幕上方滚入。
+     * 旧列表先整体向下滚出屏幕，在仍保持屏幕外偏移时删除旧卡片，再结束临时偏移；
+     * 重建时先把列表临时放到屏幕外，再新建完整列表并滑入。
      */
     private static void applyFilterInPlace(){
         applyFilterInPlace(null);
@@ -863,7 +972,6 @@ public class TriMailDialog{
             if(onRolledIn != null) onRolledIn.run();
             return;
         }
-        MailList list = listTable;
         Table content = lastContent;
         if(sideButtonLayer != null){
             sideButtonLayer.syncActiveStates();
@@ -876,30 +984,60 @@ public class TriMailDialog{
             content.clearActions();
             contentPendingOpen = false;
             contentAnimToken++;
-            populateList(list, filteredMails());
-            startContentRollIn(content, onRolledIn);
+            populateAndPlayContentEntrance(content, filteredMails(), onRolledIn);
             return;
         }
 
-        final int token = ++contentAnimToken;
-        // 旧列表先通过减小滚动程度整体向下滚出椭圆/屏幕，结束后才删除旧卡片并让新列表从上滚入。
-        list.startScrollAnimation(
-                list.currentEffectiveScroll(), list.bottomOutScroll(),
-                anim(CONTENT_EXIT_DURATION), Interp.pow2In,
-                () -> {
-                    if(token != contentAnimToken || lastContent != content
-                            || inbox == null || !inbox.isShown()) return;
-                    populateList(list, filteredMails());
-                    startContentRollIn(content, onRolledIn);
-                });
+        // 旧列表先通过减小滚动程度整体向下滚出椭圆/屏幕（同时 line 装饰线退场），
+        // 退场结束时在仍保持屏幕外偏移的状态下删除旧卡片，再按标准重建顺序填入新列表并入场。
+        playContentExitAnimation(() -> {
+            if(lastContent != content || inbox == null || !inbox.isShown()) return;
+            populateAndPlayContentEntrance(content, filteredMails(), onRolledIn);
+        });
     }
 
     /**
-     * 刷新键的完整过渡流程（内容刷新与 line 退场同时开始，不互相等待）：
-     * 1. 按钮按下当帧：tri 冻结原位快速渐隐，line / line2 放大并快速淡出；同时直接执行原有内容刷新流程；
-     * 2. 旧列表滚出 → 重新加载 → 新列表滚入，均按原刷新流程执行；
-     * 3. 新列表滚入停稳后立即重播 line / tri / line2 的入场效果。
+     * 内容组出场动画：装饰线 line / line2 / tri 退场，同时当前列表通过减小滚动程度向下滚出屏幕。
+     * 等旧列表与 line 们都完全退场后才回调（供刷新过渡/筛选重建共用）。
+     *
+     * @param onDone 旧列表与装饰线完全退场后的回调
      */
+    static void playContentExitAnimation(Runnable onDone){
+        final int[] remaining = {2};
+        Runnable step = () -> {
+            if(--remaining[0] == 0 && onDone != null) onDone.run();
+        };
+        playLineExitAnimation(step);
+        animateContentOut(step);
+    }
+
+    /**
+     * 内容组入场动画：按“先临时抬高列表滚动位置 → 新建完整内容组列表 → 滑入”的顺序入场。
+     * line / line2 / tri 先回到隐藏初态，line 与列表滑入同时开始，tri 仍由 line 到位后显示。
+     *
+     * @param content    当前内容容器（其 MailList 会在此方法内重新填充）
+     * @param shown      要展示的邮件序列
+     * @param onRolledIn 列表滚入并停稳后的回调（可为 null）
+     */
+    private static void populateAndPlayContentEntrance(Table content, Seq<TriMail> shown, Runnable onRolledIn){
+        if(listTable == null || lastContent != content){
+            if(onRolledIn != null) onRolledIn.run();
+            return;
+        }
+        MailList list = listTable;
+        // 内容组入场期间先隐藏装饰线与三角，避免重建时直接亮着出现
+        prepareLineEntranceAnimation();
+        resetListScroll();
+        // 1. 开始列表滚动位置临时增加：先把列表固定在屏幕上方外侧
+        list.holdTemporaryScroll(list.topOutScroll());
+        // 2. 新建完整的内容组列表（创建期间列表已处于屏幕外，不会在屏幕中央闪现）
+        populateList(list, shown);
+        // 3. 从屏幕上方滑入；line 与列表滑入同时开始（tri 由 line 到位后平滑显示）
+        list.startScrollAnimation(list.topOutScroll(), 0f, anim(CONTENT_ENTER_DURATION), Interp.pow3Out, onRolledIn);
+        playLineEntranceAnimation();
+    }
+
+    /** 刷新键的完整过渡流程（剧情页：内容组出场/入场动画包含 line 退场与入场）。 */
     private static void refreshMailContent(){
         if(inbox == null || !inbox.isShown()) return;
         if(storyScope){
@@ -907,12 +1045,12 @@ public class TriMailDialog{
 
             refreshSequenceActive = true;
             final int token = ++refreshSeqToken;
-            // 先冻结 tri 当前位置并启动装饰线退场，确保随后立即开始的列表滚动不会带动 tri
-            startRefreshLineExit();
-            // 原有内容刷新流程在按钮按下的同一帧直接执行
+            // 内容刷新流程在按钮按下同一帧直接执行：
+            // applyFilterInPlace 内部依次播放 内容组出场动画（line 退场 + 旧列表滚出）
+            // 与 内容组入场动画（新列表滚入 + line 入场）。
             refreshStoryContent(() -> {
                 if(token != refreshSeqToken || inbox == null || !inbox.isShown() || !storyScope) return;
-                playRefreshLineEntrance();
+                refreshSequenceActive = false;
             });
         }else if(!TriModInfo.isRefreshing()){
             TriModInfo.refresh(true);
@@ -927,24 +1065,39 @@ public class TriMailDialog{
             applyFilterInPlace(onRolledIn);
         }else{
             refreshSequenceActive = false;
-            build(inbox);
+            build(inbox, true);
         }
     }
 
-    /** 同时启动 line 与 line2 的放大淡出；退场期间 tri 在 line 层内锁定位置并更快速渐隐。 */
-    private static void startRefreshLineExit(){
+    /** 装饰线退场：line / line2 以屏幕中心为原点放大淡出，tri 冻结原位更快渐隐；两条线都结束后回调。 */
+    private static void playLineExitAnimation(Runnable onDone){
         float exitDuration = anim(FRAME_REFRESH_EXIT_DURATION);
         float triFadeDuration = anim(FRAME_REFRESH_TRI_FADE_DURATION);
+        int count = (lineOverlay != null ? 1 : 0) + (line2Overlay != null ? 1 : 0);
+        if(count == 0){
+            if(onDone != null) onDone.run();
+            return;
+        }
+        final int[] remaining = {count};
+        Runnable step = () -> {
+            if(--remaining[0] == 0 && onDone != null) onDone.run();
+        };
         if(lineOverlay != null){
-            lineOverlay.startExit(exitDuration, FRAME_REFRESH_EXIT_END_SCALE, triFadeDuration, null);
+            lineOverlay.startExit(exitDuration, FRAME_REFRESH_EXIT_END_SCALE, triFadeDuration, step);
         }
         if(line2Overlay != null){
-            line2Overlay.startExit(exitDuration, FRAME_REFRESH_EXIT_END_SCALE, triFadeDuration, null);
+            line2Overlay.startExit(exitDuration, FRAME_REFRESH_EXIT_END_SCALE, triFadeDuration, step);
         }
     }
 
-    /** 内容组刷新、新列表滚入完成后立即重播 line / tri / line2 入场效果，随后结束刷新过渡。 */
-    private static void playRefreshLineEntrance(){
+    /** 把 line / line2 / tri 归位到隐藏的入场初始状态（内容组滚动入场期间保持不可见）。 */
+    private static void prepareLineEntranceAnimation(){
+        if(lineOverlay != null) lineOverlay.prepareEntrance();
+        if(line2Overlay != null) line2Overlay.prepareEntrance();
+    }
+
+    /** 启动 line / tri / line2 的入场：line 立即入场，line2 与其 tri 晚 FRAME_LINE2_EXTRA_DELAY。 */
+    private static void playLineEntranceAnimation(){
         if(lineOverlay != null){
             lineOverlay.prepareEntrance();
             lineOverlay.startEntrance(0f);
@@ -953,7 +1106,6 @@ public class TriMailDialog{
             line2Overlay.prepareEntrance();
             line2Overlay.startEntrance(anim(FRAME_LINE2_EXTRA_DELAY));
         }
-        refreshSequenceActive = false;
     }
 
     // ===== 详情页（无动效）=====
@@ -1532,6 +1684,8 @@ public class TriMailDialog{
         private float entranceDelay, entranceTimer;
         /** 显示阶段完成前禁止命中，避免点击到尚未显示的按钮。 */
         private boolean interactive = true;
+        /** -ui 图标的入场透明度：与 m/n 弹起阶段使用同一条缓动曲线，但独立维护，避免运行期状态互相干扰。 */
+        private float uiEntranceAlpha = 1f;
 
         SideButton(String name){
             this.name = name;
@@ -1601,6 +1755,8 @@ public class TriMailDialog{
             n = 1f;
             m = 0f;
             color.a = 0f;
+            uiEntranceAlpha = 0f;
+            ui.color.a = 0f;
             invalidate();
         }
 
@@ -1636,10 +1792,15 @@ public class TriMailDialog{
                 float targetM = active ? BUTTON_ACTIVE_M : BUTTON_REST_M;
                 n = Mathf.lerp(1f, targetN, eased);
                 m = Mathf.lerp(0f, targetM, eased);
+                // -ui 透明度以相同缓动曲线独立从 0 拟合到 1，不读取经常变动的 m/n。
+                uiEntranceAlpha = eased;
+                ui.color.a = uiEntranceAlpha;
                 invalidate();
                 if(t >= 1f){
                     n = targetN;
                     m = targetM;
+                    uiEntranceAlpha = 1f;
+                    ui.color.a = 1f;
                     entranceActive = false;
                     entrancePhase = 0;
                     invalidate();
@@ -2002,6 +2163,8 @@ public class TriMailDialog{
                 if(tt >= 1f){
                     triReveal = 1f;
                     triFrozen = false;
+                    // 解锁 tri 实时跟随列表前先重置滚动速度与位移基线，避免从默认位置瞬间跳变。
+                    if(listTable != null) listTable.resetScrollTracking();
                     entranceActive = false;
                 }
             }else{
@@ -2138,10 +2301,12 @@ public class TriMailDialog{
 
         // 列表滚动入场/退场动画：临时覆盖有效滚动量，让卡片沿原有摩天轮椭圆轨迹滚动，复用缩放/透明度/叠放规则。
         private boolean scrollAnimating;
+        private boolean scrollHeld;
         private float animatedScroll;
         private float scrollFrom, scrollTo;
         private float scrollElapsed, scrollDuration;
         private Interp scrollInterp = Interp.pow3Out;
+        private Runnable beforeScrollEnd;
         private Runnable scrollDone;
 
         /** 用于计算列表有效滚动量的瞬时速度（px/s，正值=卡片向上移动）。 */
@@ -2162,20 +2327,51 @@ public class TriMailDialog{
 
         /** 启动列表滚动程度动画：from/to 与 ScrollPane 的滚动量同单位，正值让卡片向上、负值让卡片向下。 */
         void startScrollAnimation(float from, float to, float duration, Interp interp, Runnable onEnd){
+            startScrollAnimation(from, to, duration, interp, null, onEnd);
+        }
+
+        /**
+         * 启动列表滚动程度动画。
+         *
+         * @param beforeEnd 动画到达终点的瞬间、结束临时滚动覆盖之前执行（此时列表仍保持终点的屏幕外位置）
+         * @param onEnd     临时滚动覆盖结束之后执行
+         */
+        void startScrollAnimation(float from, float to, float duration, Interp interp,
+                                  Runnable beforeEnd, Runnable onEnd){
             scrollFrom = from;
             scrollTo = to;
             animatedScroll = from;
             scrollElapsed = 0f;
             scrollDuration = Math.max(0.0001f, duration);
             scrollInterp = interp != null ? interp : Interp.pow3Out;
+            beforeScrollEnd = beforeEnd;
             scrollDone = onEnd;
+            scrollHeld = false;
             scrollAnimating = true;
             prevEffectiveScroll = from;
             smoothedScrollVelocity = 0f;
         }
 
+        /** 开始临时滚动位置增加：将列表固定在给定滚动量且不推进动画，供创建新列表前先把列表放到屏幕外。 */
+        void holdTemporaryScroll(float scroll){
+            scrollFrom = scroll;
+            scrollTo = scroll;
+            animatedScroll = scroll;
+            scrollElapsed = 0f;
+            scrollDuration = 1f;
+            scrollInterp = Interp.linear;
+            beforeScrollEnd = null;
+            scrollDone = null;
+            scrollHeld = true;
+            scrollAnimating = true;
+            prevEffectiveScroll = scroll;
+            smoothedScrollVelocity = 0f;
+        }
+
         void cancelScrollAnimation(){
             scrollAnimating = false;
+            scrollHeld = false;
+            beforeScrollEnd = null;
             scrollDone = null;
             animatedScroll = 0f;
             prevEffectiveScroll = Float.NaN;
@@ -2204,15 +2400,28 @@ public class TriMailDialog{
             return parent instanceof ScrollPane ? ((ScrollPane)parent).getVisualScrollY() : 0f;
         }
 
+        /** 重置滚动速度平滑与位移基线，让 tri 回到默认位置后再开始实时跟随。 */
+        void resetScrollTracking(){
+            prevEffectiveScroll = effectiveScrollY();
+            smoothedScrollVelocity = 0f;
+        }
+
         private void updateScrollAnimation(float delta){
-            if(!scrollAnimating) return;
+            if(!scrollAnimating || scrollHeld) return;
             scrollElapsed += delta;
             float t = Mathf.clamp(scrollElapsed / scrollDuration, 0f, 1f);
             float eased = scrollInterp.apply(t);
             animatedScroll = Mathf.lerp(scrollFrom, scrollTo, eased);
             if(t >= 1f){
                 animatedScroll = scrollTo;
+                // 先执行“结束临时滚动覆盖前”的回调：删除旧列表时仍保持屏幕外位置，避免实际滚动位置回闪旧卡片。
+                Runnable before = beforeScrollEnd;
+                beforeScrollEnd = null;
+                if(before != null) before.run();
                 scrollAnimating = false;
+                scrollHeld = false;
+                // 滚动动画结束后清零虚拟速度并同步当前滚动量，避免重建列表时残留速度让 tri 在解锁瞬间跳位。
+                resetScrollTracking();
                 Runnable callback = scrollDone;
                 scrollDone = null;
                 if(callback != null) callback.run();

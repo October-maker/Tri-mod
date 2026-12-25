@@ -65,7 +65,7 @@ public class TriSaveInfo{
         String text = version == null ? "Tri: 未记录" : "Tri " + version;
         if(TriDebugMode.enabled()){
             String build = savedBuild(slot);
-            text += build != null ? " · build " + build : " · 本机 build " + BuildInfo.BUILD_ID;
+            text += build != null ? " · build " + build : " · 本机 build " + BuildInfo.buildId();
         }
         return text;
     }
@@ -88,7 +88,7 @@ public class TriSaveInfo{
     public static StringMap rewriteTags(){
         StringMap tags = new StringMap();
         tags.put(TAG_VERSION, currentVersion());
-        tags.put(TAG_BUILD, String.valueOf(BuildInfo.BUILD_ID));
+        tags.put(TAG_BUILD, String.valueOf(BuildInfo.buildId()));
         return tags;
     }
 }
