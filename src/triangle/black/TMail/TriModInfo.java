@@ -37,11 +37,18 @@ public final class TriModInfo{
     private static String loadedLocale;
     private static String localeCacheKey;
     private static String[] localeCache;
+    /** 当前一次远端刷新的下载进度（0~1）：manifest 完成占 10%，剩余 90% 按已完成信件数分配。 */
+    private static volatile float refreshProgress;
 
     private TriModInfo(){}
 
     public static boolean isRefreshing(){
         return refreshing;
+    }
+
+    /** 当前刷新下载进度（0~1），供刷新点阵进度条读取。 */
+    public static float refreshProgress(){
+        return refreshProgress;
     }
 
     /** 加载当前语言的本地缓存。 */
@@ -65,6 +72,7 @@ public final class TriModInfo{
 
         refreshing = true;
         forcedRefresh = force;
+        refreshProgress = 0f;
         TriMailDialog.onModInfoRefreshStarted(force);
 
         Http.get(RAW_BASE + "manifest.json", response -> {
@@ -88,6 +96,8 @@ public final class TriModInfo{
             return;
         }
 
+        // manifest 校验通过：固定推进到 10%，其余 90% 按已完成的信件请求数平均分配。
+        refreshProgress = 0.10f;
         Jval.JsonArray letters = manifest.get("letters").asArray();
         if(letters.size > MAX_LETTERS){
             Log.warn("Tmail mod info manifest has too many letters (@).", letters.size);
@@ -95,6 +105,7 @@ public final class TriModInfo{
             return;
         }
         if(letters.size == 0){
+            refreshProgress = 1f;
             apply(new Seq<>());
             return;
         }
@@ -142,7 +153,11 @@ public final class TriModInfo{
     }
 
     private static void done(int[] remaining, boolean[] failed, TriMail[] result){
-        if(--remaining[0] > 0) return;
+        int done = --remaining[0];
+        int total = result.length;
+        int completed = total - Math.max(0, done);
+        refreshProgress = 0.10f + 0.90f * (total <= 0 ? 1f : completed / (float)total);
+        if(done > 0) return;
         if(failed[0]){
             finish(false);
         }else{
@@ -219,6 +234,7 @@ public final class TriModInfo{
         lastRefresh = Time.millis();
         refreshing = false;
         forcedRefresh = false;
+        refreshProgress = 1f;
         writeCache(mails);
         TriMailDialog.onModInfoRefreshFinished();
         TriMailDialog.onModInfoUpdated();

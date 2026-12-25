@@ -1,0 +1,837 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TriDrawBezier 参数预览 · 球沿三次贝塞尔曲线移动</title>
+<style>
+  :root{
+    --bg:#0a0e13;
+    --panel:#111821;
+    --panel-2:#151e29;
+    --line:rgba(148,163,184,.16);
+    --line-strong:rgba(148,163,184,.3);
+    --text:#e6edf5;
+    --muted:#8897a8;
+    --dim:#5f6d7d;
+    --accent:#62c7ff;
+    --accent-2:#ffbf69;
+    --green:#6ee7a8;
+    --pink:#ff8fb1;
+    --mono:"JetBrains Mono","Cascadia Code","SFMono-Regular",Consolas,"Liberation Mono",monospace;
+    --sans:"Inter","Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font-family:var(--sans)}
+  body{
+    background:
+      radial-gradient(1200px 700px at 18% -10%,rgba(98,199,255,.10),transparent 60%),
+      radial-gradient(900px 600px at 100% 110%,rgba(255,191,105,.07),transparent 60%),
+      var(--bg);
+    padding:22px clamp(14px,2.4vw,34px) 34px;
+  }
+  .shell{max-width:1440px;margin:0 auto}
+  header{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+  .title-wrap{display:flex;flex-direction:column;gap:6px}
+  .eyebrow{font-family:var(--mono);font-size:11px;letter-spacing:.19em;color:var(--accent);text-transform:uppercase}
+  h1{font-size:clamp(20px,2vw,27px);font-weight:650;letter-spacing:-.01em;margin:0;line-height:1.2}
+  .sub{color:var(--muted);font-size:13px;line-height:1.55;max-width:720px;margin:0}
+  .top-badges{display:flex;gap:8px;flex-wrap:wrap}
+  .badge{
+    font-family:var(--mono);font-size:11px;color:var(--muted);
+    border:1px solid var(--line);background:rgba(17,24,33,.72);
+    border-radius:999px;padding:6px 10px;white-space:nowrap;
+  }
+  .badge strong{color:var(--text);font-weight:600}
+
+  .layout{display:grid;grid-template-columns:minmax(0,1.62fr) minmax(350px,.95fr);gap:16px;align-items:start}
+  @media (max-width:1050px){.layout{grid-template-columns:1fr}}
+
+  .card{
+    background:linear-gradient(180deg,rgba(21,30,41,.96),rgba(15,22,31,.96));
+    border:1px solid var(--line);border-radius:16px;
+    box-shadow:0 18px 50px rgba(0,0,0,.28);
+  }
+  .stage-card{padding:12px;position:relative;overflow:hidden}
+  .stage-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:2px 4px 10px;flex-wrap:wrap}
+  .preset-tabs{display:flex;gap:6px;flex-wrap:wrap}
+  .pill{
+    border:1px solid var(--line);background:rgba(255,255,255,.025);color:var(--muted);
+    border-radius:999px;padding:7px 12px;font-size:12px;font-family:var(--sans);cursor:pointer;
+    transition:border-color .15s,color .15s,background .15s;
+  }
+  .pill:hover{border-color:var(--line-strong);color:var(--text)}
+  .pill.active{color:#071019;background:var(--accent);border-color:transparent;font-weight:600}
+  .live-readout{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap}
+  .live-readout b{color:var(--accent-2);font-weight:600}
+
+  .canvas-wrap{
+    position:relative;border-radius:12px;overflow:hidden;
+    border:1px solid var(--line);
+    background:
+      radial-gradient(650px 400px at 50% 50%,rgba(98,199,255,.055),transparent 70%),
+      #080c11;
+  }
+  canvas{display:block;width:100%;height:min(60vh,620px);min-height:400px;touch-action:none;cursor:default}
+  .hint{
+    position:absolute;left:12px;top:12px;pointer-events:none;
+    font-family:var(--mono);font-size:10.5px;color:rgba(136,151,168,.85);
+    background:rgba(8,12,17,.7);border:1px solid var(--line);border-radius:8px;padding:5px 8px;
+  }
+
+  .transport{display:flex;align-items:center;gap:10px;padding:12px 4px 2px;flex-wrap:wrap}
+  .btn{
+    appearance:none;border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--text);
+    border-radius:9px;padding:8px 12px;font-size:12.5px;font-family:var(--sans);cursor:pointer;
+    display:inline-flex;align-items:center;gap:7px;transition:background .15s,border-color .15s,transform .05s;
+  }
+  .btn:hover{background:rgba(255,255,255,.06);border-color:var(--line-strong)}
+  .btn:active{transform:translateY(1px)}
+  .btn.primary{background:var(--accent);color:#071019;border-color:transparent;font-weight:650}
+  .btn.primary:hover{background:#7ed3ff}
+  .btn svg{width:13px;height:13px;flex:none}
+  .transport .grow{flex:1;min-width:130px;display:flex;align-items:center;gap:8px}
+  .transport label.check{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer;white-space:nowrap}
+  input[type=checkbox]{accent-color:var(--accent);width:14px;height:14px}
+  input[type=range]{accent-color:var(--accent);height:18px;cursor:pointer}
+  .mono{font-family:var(--mono)}
+  .t-label{font-family:var(--mono);font-size:11.5px;color:var(--muted);min-width:86px;text-align:right}
+  .t-label b{color:var(--text)}
+
+  aside{display:flex;flex-direction:column;gap:14px;min-width:0}
+  .side-card{padding:15px 16px 16px}
+  .section-title{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px}
+  .section-title h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0;font-weight:600}
+  .section-title small{font-family:var(--mono);font-size:10.5px;color:var(--dim)}
+
+  .points{display:flex;flex-direction:column;gap:11px}
+  .point-block{background:rgba(255,255,255,.022);border:1px solid var(--line);border-radius:11px;padding:10px 11px 9px}
+  .point-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px}
+  .point-name{display:flex;align-items:center;gap:7px;font-family:var(--mono);font-size:12px;color:var(--text)}
+  .dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none;box-shadow:0 0 9px currentColor}
+  .point-role{font-size:11px;color:var(--dim);margin-left:2px}
+  .point-vals{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+  .axis-row{display:grid;grid-template-columns:18px 1fr 58px;align-items:center;gap:7px;margin-top:3px}
+  .axis-row span{font-family:var(--mono);font-size:10.5px;color:var(--dim)}
+  .axis-row input[type=number]{
+    width:100%;background:#0b1118;color:var(--text);border:1px solid var(--line);border-radius:6px;
+    padding:4px 5px;font-family:var(--mono);font-size:11px;text-align:right;outline:none;
+  }
+  .axis-row input[type=number]:focus{border-color:var(--accent)}
+
+  .playback-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .playback-row label{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:8px}
+  .duration-val{font-family:var(--mono);font-size:11.5px;color:var(--text);min-width:56px;text-align:right}
+
+  pre.code{
+    margin:0;padding:13px 14px;border-radius:11px;border:1px solid var(--line);
+    background:#080d13;color:#c8d7e6;font-family:var(--mono);font-size:11.5px;line-height:1.65;
+    overflow-x:auto;white-space:pre;
+  }
+  pre.code .cmt{color:#607589}
+  pre.code .kw{color:#8bd3ff}
+  pre.code .num{color:#ffc87a}
+  pre.code .fn{color:#c7f0d8}
+  .code-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .toast{
+    position:fixed;left:50%;bottom:24px;transform:translate(-50%,12px);
+    background:#e6edf5;color:#0a0e13;font-size:12.5px;font-weight:600;
+    padding:9px 14px;border-radius:999px;opacity:0;pointer-events:none;
+    transition:opacity .18s,transform .18s;z-index:50;
+  }
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .footnote{margin:12px 2px 0;color:var(--dim);font-size:11.5px;line-height:1.6}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div class="title-wrap">
+      <div class="eyebrow">TriDrawBezier · Parameter Lab</div>
+      <h1>三次贝塞尔曲线参数预览</h1>
+      <p class="sub">拖动曲线上的控制点或修改滑块，观察小球沿曲线移动。下方代码可直接复制到模组中调用 <span class="mono">TriDrawBezier</span>。曲线位于归一化 0–1 平面内，y 轴向上；单轴缓动预设中 x 轴表示时间、y 轴表示位移。</p>
+    </div>
+    <div class="top-badges">
+      <div class="badge"><strong>0–1</strong> 归一化</div>
+      <div class="badge"><strong>y-up</strong> 坐标轴</div>
+      <div class="badge">Cubic · 4 points</div>
+    </div>
+  </header>
+
+  <div class="layout">
+    <!-- ===== 左侧：画布与播放控制 ===== -->
+    <section class="card stage-card">
+      <div class="stage-head">
+        <div class="preset-tabs" id="presetTabs"></div>
+        <div class="live-readout">ball · <b id="readout">(0.500, 0.050)</b></div>
+      </div>
+
+      <div class="canvas-wrap">
+        <canvas id="stage" aria-label="三次贝塞尔曲线与移动小球"></canvas>
+        <div class="hint">拖动 P0–P3 控制点 · 按空格播放/暂停</div>
+      </div>
+
+      <div class="transport">
+        <button class="btn primary" id="playBtn" type="button">
+          <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path id="playIcon" d="M4 2.5v11l9-5.5z"/></svg>
+          <span id="playLabel">暂停</span>
+        </button>
+        <button class="btn" id="restartBtn" type="button">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.6-3.7M3 2.8v3h3"/></svg>
+          重播
+        </button>
+        <div class="grow">
+          <input id="scrub" type="range" min="0" max="1" step="0.001" value="0" style="flex:1" aria-label="动画进度">
+          <span class="t-label">t = <b id="tValue">0.000</b></span>
+        </div>
+        <label class="check"><input type="checkbox" id="loopCheck" checked> 循环</label>
+      </div>
+    </section>
+
+    <!-- ===== 右侧：参数与代码 ===== -->
+    <aside>
+      <section class="card side-card">
+        <div class="section-title">
+          <h2>控制点参数</h2>
+          <small>P0 起点 · P1/P2 手柄 · P3 终点</small>
+        </div>
+        <div class="points" id="points"></div>
+      </section>
+
+      <section class="card side-card">
+        <div class="section-title">
+          <h2>播放设置</h2>
+          <small>与模组动效时长对应</small>
+        </div>
+        <div class="playback-row">
+          <label>时长
+            <input id="duration" type="range" min="200" max="3000" step="20" value="340" style="width:150px">
+            <span class="duration-val" id="durationVal">340 ms</span>
+          </label>
+        </div>
+        <p class="footnote" id="presetNote" style="margin-top:10px"></p>
+      </section>
+
+      <section class="card side-card">
+        <div class="section-title">
+          <h2>模组参数输出</h2>
+          <small>直接复制到 Java</small>
+        </div>
+        <pre class="code" id="code"></pre>
+        <div class="code-actions">
+          <button class="btn primary" id="copyBtn" type="button">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5.2" y="5.2" width="8" height="8" rx="1.4"/><path d="M10.8 5.2V4a1.4 1.4 0 0 0-1.4-1.4H4A1.4 1.4 0 0 0 2.6 4v5.4A1.4 1.4 0 0 0 4 10.8h1.2"/></svg>
+            复制模组代码
+          </button>
+          <button class="btn" id="copyArrayBtn" type="button">复制 8 参数数组</button>
+        </div>
+        <p class="footnote">归一化坐标转像素：<span class="mono">px = originX + nx × width</span>，<span class="mono">py = originY + ny × height</span>。当前点阵入场只取竖直分量，可直接使用代码中的 <span class="mono">TriDrawBezier.y(...)</span>。</p>
+      </section>
+    </aside>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  // ===== 三次贝塞尔数学（与模组 TriDrawBezier 同公式） =====
+  const cubic = (a, b, c, d, t) => {
+    const u = 1 - t;
+    return u*u*u*a + 3*u*u*t*b + 3*u*t*t*c + t*t*t*d;
+  };
+  const pointAt = (pts, t) => ({
+    x: cubic(pts[0][0], pts[1][0], pts[2][0], pts[3][0], t),
+    y: cubic(pts[0][1], pts[1][1], pts[2][1], pts[3][1], t)
+  });
+
+  // ===== 预设 =====
+  const PRESETS = [
+    {
+      id: 'entrance',
+      label: '点阵入场（当前模组）',
+      duration: 340,
+      note: '对应 TmailRefreshDotsOverlay 的单点入场（单轴缓动）：x 轴为归一化时间 t，y 轴为位移进度。x 控制点取 0 / 1/3 / 2/3 / 1 时 x(t)=t；y 控制点 0 → 0.55 → 1 → 1，等价于模组里的 TriDrawBezier.y(startY, startY + dy * 0.55f, endY, endY, t)，末段自然减速落上波面。',
+      points: [[0, 0], [0.3333, 0.55], [0.6667, 1], [1, 1]]
+    },
+    {
+      id: 'wave',
+      label: '波包半拱',
+      duration: 1160,
+      note: '对应波包轮廓的三次贝塞尔：两端 y=0，P1/P2 的 y 取 4A/3 时，u=0.5 处峰值恰好等于振幅 A。这里把波形整体抬到底部基线上，方便观察。',
+      points: [[0.08, 0.30], [0.3867, 0.9667], [0.6133, 0.9667], [0.92, 0.30]]
+    },
+    {
+      id: 'sweep',
+      label: 'S 形滑入',
+      duration: 900,
+      note: '一个带轻微回弹的 S 形轨迹示例，用于自由试验 x、y 两个方向同时变化时的观感。',
+      points: [[0.12, 0.22], [0.36, 1.02], [0.62, -0.02], [0.88, 0.78]].map(p => [clamp01(p[0]), clamp01(p[1])])
+    }
+  ];
+  const POINT_META = [
+    { name: 'P0', role: '起点', color: '#6ee7a8' },
+    { name: 'P1', role: '手柄 1', color: '#62c7ff' },
+    { name: 'P2', role: '手柄 2', color: '#ffbf69' },
+    { name: 'P3', role: '终点', color: '#ff8fb1' }
+  ];
+
+  function clamp01(v){ return Math.max(0, Math.min(1, v)); }
+  function round3(v){ return Math.round(v * 1000) / 1000; }
+  function f3(v){ return round3(v).toFixed(3) + 'f'; }
+
+  // ===== 状态 =====
+  const state = {
+    activePreset: PRESETS[0].id,
+    points: PRESETS[0].points.map(p => [...p]),
+    duration: PRESETS[0].duration,
+    t: 0,
+    playing: true,
+    loop: true,
+    elapsed: 0,
+    lastTs: 0,
+    dragIndex: -1
+  };
+
+  // ===== DOM =====
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+  const presetTabs = document.getElementById('presetTabs');
+  const pointsEl = document.getElementById('points');
+  const scrubEl = document.getElementById('scrub');
+  const tValueEl = document.getElementById('tValue');
+  const readoutEl = document.getElementById('readout');
+  const durationEl = document.getElementById('duration');
+  const durationValEl = document.getElementById('durationVal');
+  const loopEl = document.getElementById('loopCheck');
+  const playBtn = document.getElementById('playBtn');
+  const playLabel = document.getElementById('playLabel');
+  const playIcon = document.getElementById('playIcon');
+  const restartBtn = document.getElementById('restartBtn');
+  const copyBtn = document.getElementById('copyBtn');
+  const copyArrayBtn = document.getElementById('copyArrayBtn');
+  const codeEl = document.getElementById('code');
+  const presetNoteEl = document.getElementById('presetNote');
+  const toastEl = document.getElementById('toast');
+
+  // ===== 画布坐标映射 =====
+  const plot = { left: 44, right: 28, top: 26, bottom: 40 };
+  let view = { w: 800, h: 560, plotW: 720, plotH: 480 };
+
+  function resizeCanvas(){
+    const rect = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    canvas.width = Math.max(1, Math.round(rect.width * dpr));
+    canvas.height = Math.max(1, Math.round(rect.height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    view.w = rect.width;
+    view.h = rect.height;
+    view.plotW = Math.max(10, rect.width - plot.left - plot.right);
+    view.plotH = Math.max(10, rect.height - plot.top - plot.bottom);
+    draw();
+  }
+
+  function toScreen(nx, ny){
+    return {
+      x: plot.left + nx * view.plotW,
+      y: plot.top + (1 - ny) * view.plotH
+    };
+  }
+  function fromScreen(sx, sy){
+    return {
+      x: clamp01((sx - plot.left) / view.plotW),
+      y: clamp01(1 - (sy - plot.top) / view.plotH)
+    };
+  }
+
+  // ===== 绘制 =====
+  function drawGrid(){
+    const { w, h, plotW, plotH } = view;
+    ctx.clearRect(0, 0, w, h);
+
+    // 背景细分网格
+    ctx.save();
+    ctx.lineWidth = 1;
+    const minor = 10;
+    for(let i = 0; i <= minor; i++){
+      const nx = i / minor;
+      const x = plot.left + nx * plotW;
+      ctx.strokeStyle = i % 5 === 0 ? 'rgba(148,163,184,.15)' : 'rgba(148,163,184,.065)';
+      ctx.beginPath(); ctx.moveTo(x, plot.top); ctx.lineTo(x, plot.top + plotH); ctx.stroke();
+
+      const y = plot.top + (1 - nx) * plotH;
+      ctx.strokeStyle = i % 5 === 0 ? 'rgba(148,163,184,.15)' : 'rgba(148,163,184,.065)';
+      ctx.beginPath(); ctx.moveTo(plot.left, y); ctx.lineTo(plot.left + plotW, y); ctx.stroke();
+    }
+
+    // 主坐标框
+    ctx.strokeStyle = 'rgba(148,163,184,.28)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(plot.left + .5, plot.top + .5, plotW - 1, plotH - 1);
+
+    // 刻度文字
+    ctx.fillStyle = 'rgba(136,151,168,.86)';
+    ctx.font = '10.5px "JetBrains Mono", Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    for(let i = 0; i <= 4; i++){
+      const v = i / 4;
+      const p = toScreen(v, 0);
+      ctx.fillText(v.toFixed(2), p.x, plot.top + plotH + 9);
+    }
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    for(let i = 0; i <= 4; i++){
+      const v = i / 4;
+      const p = toScreen(0, v);
+      ctx.fillText(v.toFixed(2), plot.left - 9, p.y);
+    }
+
+    // 轴说明
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = 'rgba(136,151,168,.58)';
+    ctx.font = '10px "JetBrains Mono", Consolas, monospace';
+    ctx.fillText('x →', plot.left + plotW - 24, plot.top + plotH + 24);
+    ctx.save();
+    ctx.translate(16, plot.top + 8);
+    ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = 'right';
+    ctx.fillText('y ↑', 0, 0);
+    ctx.restore();
+    ctx.restore();
+  }
+
+  function draw(){
+    drawGrid();
+    const pts = state.points;
+
+    // 控制多边形
+    ctx.save();
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    const poly = [[0, 1], [1, 2], [2, 3]];
+    ctx.setLineDash([5, 5]);
+    for(const [a, b] of poly){
+      const pa = toScreen(pts[a][0], pts[a][1]);
+      const pb = toScreen(pts[b][0], pts[b][1]);
+      ctx.strokeStyle = a === 1 ? 'rgba(148,163,184,.20)' : 'rgba(148,163,184,.34)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    // 曲线路径
+    const path = new Path2D();
+    const steps = 240;
+    for(let i = 0; i <= steps; i++){
+      const p = pointAt(pts, i / steps);
+      const s = toScreen(p.x, p.y);
+      if(i === 0) path.moveTo(s.x, s.y); else path.lineTo(s.x, s.y);
+    }
+
+    // 完整曲线（暗）
+    ctx.save();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(98,199,255,.28)';
+    ctx.shadowColor = 'rgba(98,199,255,.20)';
+    ctx.shadowBlur = 10;
+    ctx.stroke(path);
+    ctx.restore();
+
+    // 已走过部分（亮）
+    if(state.t > 0.0005){
+      const done = new Path2D();
+      const n = Math.max(2, Math.round(steps * state.t));
+      for(let i = 0; i <= n; i++){
+        const tt = state.t * (i / n);
+        const p = pointAt(pts, tt);
+        const s = toScreen(p.x, p.y);
+        if(i === 0) done.moveTo(s.x, s.y); else done.lineTo(s.x, s.y);
+      }
+      ctx.save();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#62c7ff';
+      ctx.shadowColor = 'rgba(98,199,255,.65)';
+      ctx.shadowBlur = 13;
+      ctx.stroke(done);
+      ctx.restore();
+    }
+
+    // 控制点
+    pts.forEach((p, idx) => {
+      const s = toScreen(p[0], p[1]);
+      const meta = POINT_META[idx];
+      const active = idx === state.dragIndex;
+
+      ctx.save();
+      if(active){
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, 15, 0, Math.PI * 2);
+        ctx.fillStyle = meta.color + '22';
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 8.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#0b1118';
+      ctx.fill();
+      ctx.lineWidth = active ? 2.7 : 2;
+      ctx.strokeStyle = meta.color;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 2.7, 0, Math.PI * 2);
+      ctx.fillStyle = meta.color;
+      ctx.fill();
+
+      // 标签
+      ctx.font = '600 11px "JetBrains Mono", Consolas, monospace';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      const lx = s.x + (p[0] > 0.9 ? -26 : 11);
+      const ly = s.y + (p[1] > 0.93 ? 21 : -11);
+      ctx.fillStyle = 'rgba(8,12,17,.75)';
+      const tw = ctx.measureText(meta.name).width + 8;
+      roundRect(ctx, lx - 4, ly - 14, tw, 16, 5);
+      ctx.fill();
+      ctx.fillStyle = meta.color;
+      ctx.fillText(meta.name, lx, ly - 1);
+      ctx.restore();
+    });
+
+    // 小球
+    const bp = pointAt(pts, state.t);
+    const bs = toScreen(bp.x, bp.y);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(bs.x, bs.y, 21, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,191,105,.12)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(bs.x, bs.y, 13, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,191,105,.22)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(bs.x, bs.y, 8, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffbf69';
+    ctx.shadowColor = 'rgba(255,191,105,.9)';
+    ctx.shadowBlur = 18;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(bs.x - 2.2, bs.y - 2.2, 2.4, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,255,255,.9)';
+    ctx.shadowBlur = 0;
+    ctx.fill();
+    ctx.restore();
+    ctx.restore();
+  }
+
+  function roundRect(ctx, x, y, w, h, r){
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  // ===== 界面构建 =====
+  function buildPresetTabs(){
+    presetTabs.innerHTML = '';
+    PRESETS.forEach(preset => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pill' + (preset.id === state.activePreset ? ' active' : '');
+      btn.textContent = preset.label;
+      btn.addEventListener('click', () => applyPreset(preset.id));
+      presetTabs.appendChild(btn);
+    });
+  }
+
+  function buildPointControls(){
+    pointsEl.innerHTML = '';
+    POINT_META.forEach((meta, idx) => {
+      const block = document.createElement('div');
+      block.className = 'point-block';
+      block.innerHTML = `
+        <div class="point-head">
+          <div class="point-name"><span class="dot" style="background:${meta.color};color:${meta.color}"></span>${meta.name}<span class="point-role">${meta.role}</span></div>
+          <div class="point-vals" data-vals="${idx}"></div>
+        </div>
+        <div class="axis-row">
+          <span>x</span>
+          <input type="range" min="0" max="1" step="0.001" data-axis="x" data-idx="${idx}" aria-label="${meta.name} x">
+          <input type="number" min="0" max="1" step="0.001" data-num="x" data-idx="${idx}" aria-label="${meta.name} x 数值">
+        </div>
+        <div class="axis-row">
+          <span>y</span>
+          <input type="range" min="0" max="1" step="0.001" data-axis="y" data-idx="${idx}" aria-label="${meta.name} y">
+          <input type="number" min="0" max="1" step="0.001" data-num="y" data-idx="${idx}" aria-label="${meta.name} y 数值">
+        </div>
+      `;
+      pointsEl.appendChild(block);
+    });
+
+    pointsEl.querySelectorAll('input[type=range]').forEach(input => {
+      input.addEventListener('input', e => {
+        const idx = +e.target.dataset.idx;
+        const axis = e.target.dataset.axis === 'x' ? 0 : 1;
+        state.points[idx][axis] = clamp01(parseFloat(e.target.value) || 0);
+        markCustomPreset();
+        syncUI();
+        draw();
+      });
+    });
+    pointsEl.querySelectorAll('input[type=number]').forEach(input => {
+      input.addEventListener('input', e => {
+        const idx = +e.target.dataset.idx;
+        const axis = e.target.dataset.num === 'x' ? 0 : 1;
+        const v = parseFloat(e.target.value);
+        if(Number.isNaN(v)) return;
+        state.points[idx][axis] = clamp01(v);
+        markCustomPreset();
+        syncUI(false);
+        draw();
+      });
+    });
+  }
+
+  function syncUI(syncInputs = true){
+    // 滑块与数值框
+    pointsEl.querySelectorAll('input[type=range]').forEach(input => {
+      const idx = +input.dataset.idx;
+      const axis = input.dataset.axis === 'x' ? 0 : 1;
+      input.value = String(round3(state.points[idx][axis]));
+    });
+    pointsEl.querySelectorAll('input[type=number]').forEach(input => {
+      const idx = +input.dataset.idx;
+      const axis = input.dataset.num === 'x' ? 0 : 1;
+      if(syncInputs || document.activeElement !== input){
+        input.value = round3(state.points[idx][axis]).toFixed(3);
+      }
+    });
+    pointsEl.querySelectorAll('[data-vals]').forEach(el => {
+      const idx = +el.dataset.vals;
+      el.textContent = `(${round3(state.points[idx][0]).toFixed(3)}, ${round3(state.points[idx][1]).toFixed(3)})`;
+    });
+
+    scrubEl.value = String(state.t);
+    tValueEl.textContent = state.t.toFixed(3);
+    const bp = pointAt(state.points, state.t);
+    readoutEl.textContent = `(${bp.x.toFixed(3)}, ${bp.y.toFixed(3)})`;
+
+    durationEl.value = String(state.duration);
+    durationValEl.textContent = `${state.duration} ms`;
+
+    const iconPause = 'M3.5 2.5h3.2v11H3.5zM9.3 2.5h3.2v11H9.3z';
+    const iconPlay = 'M4 2.5v11l9-5.5z';
+    playIcon.setAttribute('d', state.playing ? iconPause : iconPlay);
+    playLabel.textContent = state.playing ? '暂停' : '播放';
+
+    updateCode();
+  }
+
+  function updateCode(){
+    const p = state.points;
+    const vals = [
+      p[0][0], p[0][1], p[1][0], p[1][1],
+      p[2][0], p[2][1], p[3][0], p[3][1]
+    ];
+    const arr = `{${vals.map(v => round3(v).toFixed(3) + 'f').join(', ')}}`;
+    codeEl.innerHTML =
+`<span class="cmt">// 归一化坐标（0~1，y 向上）；像素换算：px = ox + nx * w, py = oy + ny * h</span>
+<span class="kw">float</span> x0 = <span class="num">${f3(p[0][0])}</span>, y0 = <span class="num">${f3(p[0][1])}</span>;
+<span class="kw">float</span> x1 = <span class="num">${f3(p[1][0])}</span>, y1 = <span class="num">${f3(p[1][1])}</span>;
+<span class="kw">float</span> x2 = <span class="num">${f3(p[2][0])}</span>, y2 = <span class="num">${f3(p[2][1])}</span>;
+<span class="kw">float</span> x3 = <span class="num">${f3(p[3][0])}</span>, y3 = <span class="num">${f3(p[3][1])}</span>;
+
+<span class="cmt">// 2D 路径：t ∈ [0, 1]，out 可传 null 或复用的 Vec2</span>
+Vec2 pos = TriDrawBezier.<span class="fn">point</span>(
+        x0, y0, x1, y1, x2, y2, x3, y3, t, <span class="kw">null</span>);
+
+<span class="cmt">// 仅竖直位移（当前点阵入场直接取 y 分量）</span>
+<span class="kw">float</span> y = TriDrawBezier.<span class="fn">y</span>(y0, y1, y2, y3, t);`;
+    codeEl.dataset.array = arr;
+  }
+
+  function markCustomPreset(){
+    state.activePreset = 'custom';
+    presetTabs.querySelectorAll('.pill').forEach(btn => btn.classList.remove('active'));
+    presetNoteEl.textContent = '当前为自定义参数。可随时切换上方预设，或复制右侧输出到模组中使用。';
+  }
+
+  function applyPreset(id){
+    const preset = PRESETS.find(p => p.id === id);
+    if(!preset) return;
+    state.activePreset = preset.id;
+    state.points = preset.points.map(p => [...p]);
+    state.duration = preset.duration;
+    state.t = 0;
+    state.elapsed = 0;
+    state.playing = true;
+    state.dragIndex = -1;
+    buildPresetTabs();
+    presetNoteEl.textContent = preset.note;
+    syncUI();
+    draw();
+  }
+
+  // ===== 播放循环 =====
+  function tick(ts){
+    if(!state.lastTs) state.lastTs = ts;
+    const dt = Math.min(0.05, (ts - state.lastTs) / 1000);
+    state.lastTs = ts;
+
+    if(state.playing && state.dragIndex < 0){
+      state.elapsed += dt * 1000;
+      if(state.elapsed >= state.duration){
+        if(state.loop){
+          state.elapsed %= state.duration;
+        }else{
+          state.elapsed = state.duration;
+          state.playing = false;
+        }
+      }
+      state.t = Math.max(0, Math.min(1, state.elapsed / state.duration));
+      syncUI();
+      draw();
+    }
+    requestAnimationFrame(tick);
+  }
+
+  // ===== 画布拖动控制点 =====
+  function pointerPos(e){
+    const rect = canvas.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+  function hitHandle(pos){
+    let best = -1, bestDist = 19;
+    state.points.forEach((p, idx) => {
+      const s = toScreen(p[0], p[1]);
+      const dist = Math.hypot(pos.x - s.x, pos.y - s.y);
+      if(dist < bestDist){ bestDist = dist; best = idx; }
+    });
+    return best;
+  }
+
+  canvas.addEventListener('pointerdown', e => {
+    const pos = pointerPos(e);
+    const hit = hitHandle(pos);
+    if(hit >= 0){
+      state.dragIndex = hit;
+      canvas.setPointerCapture(e.pointerId);
+      canvas.style.cursor = 'grabbing';
+      draw();
+      e.preventDefault();
+    } else {
+      canvas.style.cursor = 'default';
+    }
+  });
+  canvas.addEventListener('pointermove', e => {
+    const pos = pointerPos(e);
+    if(state.dragIndex >= 0){
+      const p = fromScreen(pos.x, pos.y);
+      state.points[state.dragIndex] = [round3(p.x), round3(p.y)];
+      markCustomPreset();
+      syncUI();
+      draw();
+    } else {
+      canvas.style.cursor = hitHandle(pos) >= 0 ? 'grab' : 'default';
+    }
+  });
+  function endDrag(e){
+    if(state.dragIndex >= 0){
+      state.dragIndex = -1;
+      canvas.style.cursor = 'grab';
+      try{ canvas.releasePointerCapture(e.pointerId); }catch(_){}
+      draw();
+    }
+  }
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+
+  // ===== 控件事件 =====
+  scrubEl.addEventListener('input', () => {
+    state.playing = false;
+    state.t = clamp01(parseFloat(scrubEl.value) || 0);
+    state.elapsed = state.t * state.duration;
+    syncUI();
+    draw();
+  });
+  durationEl.addEventListener('input', () => {
+    state.duration = +durationEl.value;
+    state.elapsed = state.t * state.duration;
+    syncUI();
+  });
+  loopEl.addEventListener('change', () => { state.loop = loopEl.checked; });
+  playBtn.addEventListener('click', () => {
+    if(state.playing){
+      state.playing = false;
+    }else{
+      if(state.t >= 0.999){ state.t = 0; state.elapsed = 0; }
+      state.playing = true;
+    }
+    syncUI();
+  });
+  restartBtn.addEventListener('click', () => {
+    state.t = 0;
+    state.elapsed = 0;
+    state.playing = true;
+    syncUI();
+    draw();
+  });
+
+  window.addEventListener('keydown', e => {
+    if(e.code === 'Space' && !/INPUT|TEXTAREA|BUTTON/.test(document.activeElement?.tagName || '')){
+      e.preventDefault();
+      playBtn.click();
+    }
+  });
+
+  // ===== 复制 =====
+  let toastTimer = null;
+  function showToast(message){
+    toastEl.textContent = message;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1700);
+  }
+  async function copyText(text, okMessage){
+    try{
+      if(navigator.clipboard && window.isSecureContext){
+        await navigator.clipboard.writeText(text);
+      }else{
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      showToast(okMessage);
+    }catch(_){
+      showToast('复制失败，请手动选择文本');
+    }
+  }
+  copyBtn.addEventListener('click', () => copyText(codeEl.innerText, '已复制模组 Beziers 代码'));
+  copyArrayBtn.addEventListener('click', () => copyText(codeEl.dataset.array || '', '已复制 8 参数数组'));
+
+  // ===== 启动 =====
+  buildPresetTabs();
+  buildPointControls();
+  presetNoteEl.textContent = PRESETS[0].note;
+  syncUI();
+  resizeCanvas();
+  if(window.ResizeObserver){
+    new ResizeObserver(resizeCanvas).observe(canvas.parentElement);
+  }else{
+    window.addEventListener('resize', resizeCanvas);
+  }
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
