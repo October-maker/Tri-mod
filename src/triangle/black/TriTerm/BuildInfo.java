@@ -7,7 +7,7 @@ public final class BuildInfo{
 
     public static final String MOD_VERSION = "0.2.2.7";
 
-    public static final int BUILD_ID = 61;
+    public static final int BUILD_ID = 70;
 
     /** Returns the compile id at runtime. */
     public static int buildId(){

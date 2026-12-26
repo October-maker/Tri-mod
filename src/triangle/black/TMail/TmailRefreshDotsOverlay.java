@@ -11,6 +11,7 @@ import arc.scene.ui.Label;
 import arc.scene.ui.layout.WidgetGroup;
 import arc.util.Align;
 import arc.util.Time;
+import mindustry.ui.Styles;
 
 /**
  * 刷新加载时的中央点阵：一行直径 7px 的白色圆点，点列长度由 ROW_LENGTH_FACTOR 控制。
@@ -22,7 +23,8 @@ import arc.util.Time;
  *   <li><b>下载进度条</b>：按当前下载百分比把左侧已完成部分的圆点基准位置整体抬高
  *       PROGRESS_LIFT_HEIGHT（阶梯状进度条），未完成部分留在平衡线上；弹跳叠加在各自基准位置上。
  *       点阵下方另有一条透明度 0.7 的水平线，从左向右随下载进度延长，作为进度条的第二载体；
- *       进度线下方居中显示原来的“正在获取最新模组资讯”提示文字，不做任何动效。</li>
+ *       进度线下方居中显示原来的“正在获取最新模组资讯”提示文字，不做任何动效；
+ *       刷新完成时由获取成功/失败结果文字原地替换，并使用纯白 #FFFFFF。</li>
  * </ul>
  */
 final class TmailRefreshDotsOverlay extends WidgetGroup{
@@ -60,15 +62,21 @@ final class TmailRefreshDotsOverlay extends WidgetGroup{
 
     /** 点阵创建时刻（真实毫秒），保证第一轮从最左点立即开始弹跳。 */
     private final long startMs = Time.millis();
-    /** 进度线下方的静态提示文字（沿用旧刷新文案与 [accent] 颜色，无任何位移动效）。 */
+    /** 进度线下方的静态状态文字：进行中与完成后的结果文字均使用纯白 #FFFFFF，完成后原地替换文案。 */
     private final Label statusLabel;
 
     TmailRefreshDotsOverlay(){
         touchable = Touchable.disabled;
-        statusLabel = new Label("[accent]" + TriMailDialog.bundle("tri.mail.refreshingLatest"));
+        statusLabel = new Label(TriMailDialog.bundle("tri.mail.refreshingLatest"),
+                new Label.LabelStyle(Styles.defaultt.font, Color.valueOf("FFFFFF")));
         statusLabel.setAlignment(Align.center);
         statusLabel.touchable = Touchable.disabled;
         addChild(statusLabel);
+    }
+
+    /** 刷新完成：用“获取成功 / 获取失败”原地替换正在获取提示，并保持纯白字色，不做额外动效。 */
+    void showRefreshResult(boolean success){
+        statusLabel.setText(TriMailDialog.bundle(success ? "tri.mail.refreshSuccess" : "tri.mail.refreshFailedShort"));
     }
 
     /** 把提示文字摆到进度线正下方并水平居中。 */

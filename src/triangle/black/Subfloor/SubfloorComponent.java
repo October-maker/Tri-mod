@@ -23,10 +23,11 @@ public class SubfloorComponent{
     }
 
     public void recalc(){
-        int ic = 0, lc = 0;
+        int ic = 0;
+        float lc = 0f;
         for(SubfloorCell cell : cells){
-            ic += SubfloorRules.itemCap(cell);
-            lc += SubfloorRules.liquidCap(cell);
+            ic += SubfloorRules.itemCapPerCell;
+            lc += SubfloorRules.liquidCapPerCell;
         }
         itemCap = ic;
         liquidCap = lc;

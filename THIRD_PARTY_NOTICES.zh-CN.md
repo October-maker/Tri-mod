@@ -24,7 +24,7 @@
 |---|---|
 | `bauxiteElectrolyticCell` | `assets/sprites/factory/bauxiteElectrolyticCell/bauxiteElectrolyticCell.png`<br>`assets/sprites/factory/bauxiteElectrolyticCell/bauxiteElectrolyticCell-bottom.png` |
 | `alkalineElectrolyzer` | `assets/sprites/factory/alkalineElectrolyzer/alkalineElectrolyzer.png`<br>`assets/sprites/factory/alkalineElectrolyzer/alkalineElectrolyzer-bottom.png` |
-| `BulletFactory` | `assets/sprites/factory/BulletFactory/BulletFactory.png`<br>`assets/sprites/factory/BulletFactory/BulletFactory-top.png` |
+| `BulletFactory` | `assets/sprites/factory/BulletFactory/BulletFactory.png`<br>`assets/sprites/factory/BulletFactory/BulletFactory-top.png`<br>`assets/sprites/factory/BulletFactory/BulletFactory-thruster1.png`<br>`assets/sprites/factory/BulletFactory/BulletFactory-thruster2.png` |
 | `CoElectrolyticCell` | `assets/sprites/factory/CoElectrolyticCell/CoElectrolyticCell.png`<br>`assets/sprites/factory/CoElectrolyticCell/CoElectrolyticCell-top.png` |
 | `electrolyticCell` | `assets/sprites/factory/electrolyticCell/electrolyticCell.png`<br>`assets/sprites/factory/electrolyticCell/electrolyticCell-bottom.png`<br>`assets/sprites/factory/electrolyticCell/electrolyticCell-glow.png`<br>`assets/sprites/factory/electrolyticCell/electrolyticCell-hydrogen-output1.png`<br>`assets/sprites/factory/electrolyticCell/electrolyticCell-hydrogen-output2.png`<br>`assets/sprites/factory/electrolyticCell/electrolyticCell-ozone-output1.png`<br>`assets/sprites/factory/electrolyticCell/electrolyticCell-ozone-output2.png` |
 | `IExtractor` | `assets/sprites/factory/IExtractor/IExtractor.png`<br>`assets/sprites/factory/IExtractor/IExtractor-top.png` |

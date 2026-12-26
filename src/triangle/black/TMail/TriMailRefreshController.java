@@ -26,6 +26,7 @@ final class TriMailRefreshController{
 
     private static TmailRefreshDotsOverlay loadingDots;
     private static Table statusTable;
+    private static int resultToken;
     private static boolean transitionActive;
     private static boolean pendingUpdate;
     private static boolean pendingFailure;
@@ -48,17 +49,20 @@ final class TriMailRefreshController{
         pendingFailure = false;
         loadingDots = null;
         statusTable = null;
+        resultToken++;
     }
 
     static void removeLoading(){
+        resultToken++;
         if(loadingDots != null){
             loadingDots.remove();
             loadingDots = null;
         }
     }
 
-    /** 清除成功/失败提示。 */
+    /** 清除成功/失败提示，并使尚未执行的结果延时任务失效。 */
     private static void removeStatus(){
+        resultToken++;
         if(statusTable != null){
             statusTable.remove();
             statusTable = null;
@@ -66,7 +70,8 @@ final class TriMailRefreshController{
     }
 
     /**
-     * 刷新结束后显示结果文字：点阵继续显示在结果文字下方，结果停留 1 秒后移除点阵，
+     * 刷新结束后显示结果文字：有加载点阵时，直接用“获取成功 / 获取失败”（纯白 #FFFFFF）
+     * 原地替换进度线下方的“正在获取最新模组资讯”；点阵继续显示 1 秒后移除，
      * 并就地播放与战役页刷新一致的新列表 + line 入场动画。
      */
     private static void showRefreshResult(boolean success, boolean rebuildContent){
@@ -75,10 +80,26 @@ final class TriMailRefreshController{
         BaseDialog inbox = TriMailDialog.inbox;
         if(inbox == null || !inbox.isShown()) return;
 
+        int token = resultToken;
+        TmailRefreshDotsOverlay dots = loadingDots;
+        if(dots != null){
+            dots.showRefreshResult(success);
+            Time.runTask(30f, () -> {
+                if(token != resultToken || loadingDots != dots) return;
+
+                // 点阵保留到新列表与 line 们开始入场前的最后一刻再移除。
+                removeLoading();
+                if(rebuildContent){
+                    TriMailDialog.rebuildListForRefresh();
+                }
+            });
+            return;
+        }
+
+        // 兜底：极少数没有加载点阵但仍在页面内收到结果的场景，独立显示纯白结果文字。
         Label result = new Label(
                 TriMailDialog.bundle(success ? "tri.mail.refreshSuccess" : "tri.mail.refreshFailedShort"),
-                new Label.LabelStyle(Styles.defaultt.font,
-                        success ? Color.valueOf("FFD37F") : Color.valueOf("FF5A5A")));
+                new Label.LabelStyle(Styles.defaultt.font, Color.valueOf("FFFFFF")));
 
         Table status = new Table();
         status.touchable = Touchable.disabled;
@@ -90,7 +111,7 @@ final class TriMailRefreshController{
         statusTable = status;
 
         Time.runTask(30f, () -> {
-            if(statusTable != status) return;
+            if(token != resultToken || statusTable != status) return;
 
             // 点阵保留到新列表与 line 们开始入场前的最后一刻再移除。
             removeLoading();

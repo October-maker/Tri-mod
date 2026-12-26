@@ -5,15 +5,12 @@ import mindustry.content.Blocks;
 import mindustry.game.Team;
 import mindustry.world.Block;
 import mindustry.world.Tile;
-import mindustry.world.blocks.environment.Floor;
 import mindustry.world.blocks.production.Drill;
 
 /** 底置物流管相关的固定数值与完整基座/补铺规则。 */
 public final class SubfloorRules{
-    public static final int ordinaryItemCap = 25;
-    public static final int ordinaryLiquidCap = 10;
-    public static final int resourceItemCap = 15;
-    public static final int resourceLiquidCap = 5;
+    public static final int itemCapPerCell = 25;
+    public static final float liquidCapPerCell = 10f;
 
     public static final float transferInterval = 0.25f;
     public static final float itemRate = 16f;
@@ -25,20 +22,19 @@ public final class SubfloorRules{
         return block instanceof SubfloorDuct;
     }
 
-    public static boolean isResourceTile(Tile tile){
+    /** 矿物覆盖层（原版矿脉/墙矿等带 itemDrop 的覆盖层）。 */
+    public static boolean isMineralOverlay(Tile tile){
         if(tile == null) return false;
-        if(tile.drop() != null) return true;
-        if(tile.overlay() != null && tile.overlay() != Blocks.air && tile.overlay().itemDrop != null) return true;
-        Floor floor = tile.floor();
-        return floor != null && (floor.isLiquid || floor.liquidDrop != null);
+        Block overlay = tile.overlay();
+        return overlay != null && overlay != Blocks.air && overlay.itemDrop != null;
     }
 
-    public static int itemCap(SubfloorCell cell){
-        return cell.resource ? resourceItemCap : ordinaryItemCap;
-    }
-
-    public static int liquidCap(SubfloorCell cell){
-        return cell.resource ? resourceLiquidCap : ordinaryLiquidCap;
+    /** 底层物流方块是否可铺在该格：拒绝深渊、液体覆盖层与矿物覆盖层。 */
+    public static boolean canPlaceUnderlayOn(Tile tile){
+        if(tile == null || tile.floor() == null) return false;
+        if(tile.floor().isDeep()) return false;
+        if(tile.overlay() != null && tile.overlay().isLiquid) return false;
+        return !isMineralOverlay(tile);
     }
 
     /*
@@ -127,9 +123,7 @@ public final class SubfloorRules{
         for(int cx = minX; cx <= maxX; cx++){
             for(int cy = minY; cy <= maxY; cy++){
                 Tile tile = Vars.world.tile(cx, cy);
-                if(tile == null || tile.floor() == null) return false;
-                if(tile.floor().isDeep()) return false;
-                if(tile.overlay() != null && tile.overlay().isLiquid) return false;
+                if(!canPlaceUnderlayOn(tile)) return false;
                 if(tile.block() != Blocks.air && (replacing == null || tile.block() != replacing)) return false;
                 if(tile.build != null && (replacing == null || tile.build.block != replacing)) return false;
             }
@@ -140,8 +134,7 @@ public final class SubfloorRules{
     /** 该格是否可在给定上方建筑下方补铺底层（允许目标建筑自身占格）。 */
     public static boolean cellFreeForRetrofit(int x, int y, Team team, mindustry.gen.Building target){
         Tile tile = Vars.world.tile(x, y);
-        if(tile == null || tile.floor() == null || tile.floor().isDeep()) return false;
-        if(tile.overlay() != null && tile.overlay().isLiquid) return false;
+        if(!canPlaceUnderlayOn(tile)) return false;
         if(tile.build != null && tile.build != target && tile.build.team != team) return false;
         if(tile.build == null || tile.build == target || tile.build.block == Blocks.air) return true;
         Tile origin = target == null ? null : target.tile;

@@ -197,20 +197,13 @@ public final class SubfloorRenderer{
         return Core.atlas == null ? null : Core.atlas.find("error");
     }
 
-    private static TextureRegion regionFor(boolean resource, int mask){
-        String[] names = resource
-            ? new String[]{
-                "logistics/subfloor/subfloorResourceDuct-" + mask,
-                "triangle-logistics/subfloor/subfloorResourceDuct-" + mask,
-                "subfloorResourceDuct-" + mask,
-                "triangle-subfloorResourceDuct-" + mask
-            }
-            : new String[]{
-                "logistics/subfloor/subfloorDuct-" + mask,
-                "triangle-logistics/subfloor/subfloorDuct-" + mask,
-                "subfloorDuct-" + mask,
-                "triangle-subfloorDuct-" + mask
-            };
+    private static TextureRegion regionFor(int mask){
+        String[] names = new String[]{
+            "logistics/subfloor/subfloorDuct-" + mask,
+            "triangle-logistics/subfloor/subfloorDuct-" + mask,
+            "subfloorDuct-" + mask,
+            "triangle-subfloorDuct-" + mask
+        };
         for(String name : names){
             if(regionCache.containsKey(name)) return regionCache.get(name);
             if(Core.atlas != null && Core.atlas.has(name)){
@@ -226,9 +219,9 @@ public final class SubfloorRenderer{
     }
 
     public static TextureRegion iconFor(Block block){
-        TextureRegion reg = regionFor(block instanceof SubfloorResourceDuct, 15);
+        TextureRegion reg = regionFor(15);
         if(reg != null) return reg;
-        reg = regionFor(block instanceof SubfloorResourceDuct, 0);
+        reg = regionFor(0);
         if(reg != null) return reg;
         return errorRegion();
     }
@@ -256,7 +249,7 @@ public final class SubfloorRenderer{
         // 与 Tile.worldx()/worldy() 一致：格坐标中心为 x * tilesize、y * tilesize。
         float cx = cell.x * s;
         float cy = cell.y * s;
-        TextureRegion reg = regionFor(cell.resource, cell.mask & 15);
+        TextureRegion reg = regionFor(cell.mask & 15);
         if(reg == null) return;
         Draw.color(1f, 1f, 1f, alpha);
         Draw.rect(reg, cx, cy, s, s);

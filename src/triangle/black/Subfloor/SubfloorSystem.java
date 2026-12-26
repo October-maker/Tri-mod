@@ -437,8 +437,8 @@ public final class SubfloorSystem{
                 if(layer.get(x, y) != null) continue;
                 Tile tile = Vars.world.tile(x, y);
                 if(tile == null) continue;
-                boolean resource = SubfloorRules.isResourceTile(tile);
-                SubfloorCell cell = layer.addCell(x, y, team, resource);
+                if(!SubfloorRules.canPlaceUnderlayOn(tile)) continue;
+                SubfloorCell cell = layer.addCell(x, y, team);
                 cell.originalOverlay = SubfloorLayer.normalizeOverlay(tile.overlay());
                 coverCell(cell, tile, job.upperBlock, bx, by);
             }
@@ -664,7 +664,7 @@ public final class SubfloorSystem{
 
     public static void restoreShellAt(SubfloorCell cell, Tile tile){
         if(tile == null) return;
-        Block shellBlock = cell.resource ? triangle.content.TriLogistics.subfloorResourceDuct : triangle.content.TriLogistics.subfloorDuct;
+        Block shellBlock = triangle.content.TriLogistics.subfloorDuct;
         if(tile.block() != shellBlock){
             tile.setBlock(shellBlock, cell.team, 0);
         }
@@ -985,7 +985,6 @@ public final class SubfloorSystem{
 
     static class CellRec{
         int x, y, teamId, mask, state, origId, upperId, ox, oy, compId;
-        boolean resource;
     }
 
     static class CompRec{
@@ -1005,7 +1004,6 @@ public final class SubfloorSystem{
             CellRec r = new CellRec();
             r.x = c.x; r.y = c.y;
             r.teamId = c.team == null ? 0 : c.team.id;
-            r.resource = c.resource;
             r.mask = c.mask;
             r.state = c.state;
             r.origId = c.originalOverlay == null ? -1 : c.originalOverlay.id;
@@ -1065,13 +1063,12 @@ public final class SubfloorSystem{
 
     static void writeSnapshot(DataOutput out) throws IOException{
         Snapshot snap = captureSnapshot();
-        out.writeInt(2);
+        out.writeInt(3);
         out.writeInt(snap.nextCompId);
         out.writeInt(snap.nextJobId);
         out.writeInt(snap.cells.size);
         for(CellRec r : snap.cells){
             out.writeInt(r.x); out.writeInt(r.y); out.writeInt(r.teamId);
-            out.writeBoolean(r.resource);
             out.writeInt(r.mask); out.writeInt(r.state);
             out.writeInt(r.origId); out.writeInt(r.upperId);
             out.writeInt(r.ox); out.writeInt(r.oy); out.writeInt(r.compId);
@@ -1108,14 +1105,14 @@ public final class SubfloorSystem{
     static Snapshot readSnapshot(DataInput in) throws IOException{
         Snapshot snap = new Snapshot();
         int version = in.readInt();
-        if(version != 1 && version != 2) throw new IOException("Unknown subfloor snapshot version " + version);
+        if(version != 1 && version != 2 && version != 3) throw new IOException("Unknown subfloor snapshot version " + version);
         snap.nextCompId = in.readInt();
         snap.nextJobId = version >= 2 ? in.readInt() : 1;
         int cellN = in.readInt();
         for(int i = 0; i < cellN; i++){
             CellRec r = new CellRec();
             r.x = in.readInt(); r.y = in.readInt(); r.teamId = in.readInt();
-            r.resource = in.readBoolean();
+            if(version <= 2) in.readBoolean(); // 旧版矿脉变体标记，已废弃。
             r.mask = in.readInt(); r.state = in.readInt();
             r.origId = in.readInt(); r.upperId = in.readInt();
             r.ox = in.readInt(); r.oy = in.readInt(); r.compId = in.readInt();
@@ -1217,7 +1214,7 @@ public final class SubfloorSystem{
 
         for(CellRec r : snap.cells){
             Team team = Team.get(r.teamId);
-            SubfloorCell cell = new SubfloorCell(r.x, r.y, team, r.resource);
+            SubfloorCell cell = new SubfloorCell(r.x, r.y, team);
             cell.mask = r.mask & 15;
             cell.state = r.state;
             cell.upperOriginX = r.ox;
@@ -1316,7 +1313,7 @@ public final class SubfloorSystem{
             if(tile == null) continue;
             if(cell.state == SubfloorCell.UNCOVERED){
                 if(tile.block() == Blocks.air || tile.build == null || tile.block() instanceof SubfloorDuct || tile.build instanceof ConstructBuild){
-                    if(tile.block() != (cell.resource ? triangle.content.TriLogistics.subfloorResourceDuct : triangle.content.TriLogistics.subfloorDuct)){
+                    if(tile.block() != triangle.content.TriLogistics.subfloorDuct){
                         restoreShellAt(cell, tile);
                     }else{
                         restoreOverlay(tile, cell);

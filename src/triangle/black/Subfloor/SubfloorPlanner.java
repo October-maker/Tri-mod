@@ -70,10 +70,12 @@ public final class SubfloorPlanner{
             if(SubfloorRules.isUnderlay(plan.block)){
                 Tile tile = Vars.world.tile(plan.x, plan.y);
                 if(tile == null) continue;
-                // 目标地形决定普通/矿脉变体。
-                boolean resource = SubfloorRules.isResourceTile(tile);
-                Block wanted = resource ? TriLogistics.subfloorResourceDuct : TriLogistics.subfloorDuct;
-                if(plan.block != wanted) plan.block = wanted;
+                if(!SubfloorRules.canPlaceUnderlayOn(tile)){
+                    // 矿物覆盖层等不可铺设底层的地形：直接丢弃该底层计划。
+                    plans.removeIndex(i);
+                    continue;
+                }
+                if(plan.block != TriLogistics.subfloorDuct) plan.block = TriLogistics.subfloorDuct;
 
                 SubfloorCell existing = SubfloorLayer.current.get(plan.x, plan.y);
                 if(existing != null){
@@ -147,8 +149,7 @@ public final class SubfloorPlanner{
                     continue;
                 }
                 Tile tile = Vars.world.tile(x, y);
-                if(tile == null || tile.floor() == null || tile.floor().isDeep()) return false;
-                if(tile.overlay() != null && tile.overlay().isLiquid) return false;
+                if(!SubfloorRules.canPlaceUnderlayOn(tile)) return false;
                 if(tile.build != null && tile.build != target) return false;
             }
         }

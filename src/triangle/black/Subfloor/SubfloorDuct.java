@@ -22,8 +22,8 @@ public class SubfloorDuct extends Block{
         super(name);
         size = 1;
         health = 160;
-        itemCapacity = SubfloorRules.ordinaryItemCap;
-        liquidCapacity = SubfloorRules.ordinaryLiquidCap;
+        itemCapacity = SubfloorRules.itemCapPerCell;
+        liquidCapacity = SubfloorRules.liquidCapPerCell;
         hasItems = true;
         hasLiquids = true;
         outputsLiquid = false;
@@ -42,10 +42,7 @@ public class SubfloorDuct extends Block{
 
     @Override
     public boolean canPlaceOn(Tile tile, mindustry.game.Team team, int rotation){
-        if(tile == null || tile.floor() == null) return false;
-        if(tile.floor().isDeep()) return false;
-        if(tile.overlay() != null && tile.overlay().isLiquid) return false;
-        return true;
+        return SubfloorRules.canPlaceUnderlayOn(tile);
     }
 
     @Override
@@ -82,8 +79,7 @@ public class SubfloorDuct extends Block{
             if(SubfloorLayer.current != null && tile != null){
                 cell = SubfloorLayer.current.get(tile.x, tile.y);
                 if(cell == null){
-                    boolean resource = block instanceof SubfloorResourceDuct;
-                    cell = SubfloorLayer.current.addCell(tile.x, tile.y, team, resource);
+                    cell = SubfloorLayer.current.addCell(tile.x, tile.y, team);
                     cell.originalOverlay = SubfloorLayer.normalizeOverlay(tile.overlay());
                 }
                 cell.team = team;

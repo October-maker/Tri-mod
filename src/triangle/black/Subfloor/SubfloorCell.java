@@ -7,7 +7,6 @@ import mindustry.world.Block;
 public class SubfloorCell{
     public int x, y;
     public Team team;
-    public boolean resource;
     /** bit0 上, bit1 右, bit2 下, bit3 左。 */
     public int mask;
     public SubfloorComponent comp;
@@ -25,11 +24,10 @@ public class SubfloorCell{
     /** 最近一次调运时间，用于渲染高亮。 */
     public float activeUntil;
 
-    public SubfloorCell(int x, int y, Team team, boolean resource){
+    public SubfloorCell(int x, int y, Team team){
         this.x = x;
         this.y = y;
         this.team = team;
-        this.resource = resource;
     }
 
     public int pos(){

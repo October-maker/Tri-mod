@@ -59,12 +59,12 @@ public class SubfloorLayer{
     }
 
     /** 建立新格并合并四向相邻的同队分量；不修改世界格子。 */
-    public SubfloorCell addCell(int x, int y, Team team, boolean resource){
+    public SubfloorCell addCell(int x, int y, Team team){
         int pos = Point2.pack(x, y);
         SubfloorCell existing = cells.get(pos);
         if(existing != null) return existing;
 
-        SubfloorCell cell = new SubfloorCell(x, y, team, resource);
+        SubfloorCell cell = new SubfloorCell(x, y, team);
         cells.put(pos, cell);
         all.add(cell);
 
@@ -281,11 +281,10 @@ public class SubfloorLayer{
         for(int x = 0; x < Vars.world.width(); x++){
             for(int y = 0; y < Vars.world.height(); y++){
                 Tile tile = Vars.world.tile(x, y);
-                if(tile == null || !(tile.block() instanceof SubfloorDuct duct)) continue;
-                boolean resource = duct instanceof SubfloorResourceDuct;
+                if(tile == null || !(tile.block() instanceof SubfloorDuct)) continue;
                 SubfloorCell cell = get(x, y);
                 if(cell == null){
-                    cell = addCell(x, y, tile.team(), resource);
+                    cell = addCell(x, y, tile.team());
                     cell.originalOverlay = normalizeOverlay(tile.overlay());
                 }
                 if(tile.build instanceof SubfloorDuct.SubfloorShellBuild shell){
