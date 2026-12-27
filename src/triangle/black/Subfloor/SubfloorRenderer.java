@@ -24,6 +24,7 @@ import mindustry.gen.Unit;
 import mindustry.graphics.Drawf;
 import mindustry.graphics.Layer;
 import mindustry.graphics.Pal;
+import mindustry.graphics.Shaders;
 import mindustry.input.DesktopInput;
 import mindustry.input.PlaceMode;
 import mindustry.world.Block;
@@ -66,6 +67,7 @@ public final class SubfloorRenderer{
                 drawLiveHints();
                 drawPlaceHint();
             });
+            Draw.draw(Layer.blockBuilding, () -> drawRetrofitShells());
         });
     }
 
@@ -297,6 +299,40 @@ public final class SubfloorRenderer{
         Draw.alpha(1f);
     }
 
+    /** 补铺施工壳：在缺失的下层格上复用原版 ConstructBuild 的 Shaders.blockbuild 施工材质与总进度。 */
+    private static void drawRetrofitShells(){
+        SubfloorLayer layer = SubfloorLayer.current;
+        if(Vars.state == null || !Vars.state.isGame() || Vars.world == null || layer == null || layer.jobs.size == 0) return;
+        Block underlay = TriLogistics.subfloorDuct;
+        if(underlay == null) return;
+        TextureRegion region = iconFor(underlay);
+        if(region == null || !region.found()) return;
+        float s = Vars.tilesize;
+        boolean drew = false;
+        for(IntMap.Entry<SubfloorRetrofitJob> e : layer.jobs.entries()){
+            SubfloorRetrofitJob job = e.value;
+            if(job == null || job.upperBlock == null) continue;
+            for(int x = job.minX; x <= job.maxX; x++){
+                for(int y = job.minY; y <= job.maxY; y++){
+                    if(layer.get(x, y) != null) continue;
+                    Tile tile = Vars.world.tile(x, y);
+                    if(!SubfloorRules.canPlaceUnderlayOn(tile)) continue;
+                    Shaders.blockbuild.region = region;
+                    Shaders.blockbuild.time = Time.time;
+                    Shaders.blockbuild.progress = Mathf.clamp(job.progress);
+                    Draw.color(Pal.accent);
+                    Draw.rect(region, x * s, y * s, s, s);
+                    Draw.flush();
+                    drew = true;
+                }
+            }
+        }
+        if(drew){
+            Draw.color();
+            Draw.reset();
+        }
+    }
+
     /** 当前能在目标建造范围内施工的建造单位（玩家单位优先，其次最近同队建造机）。 */
     private static Unit jobBuilder(SubfloorRetrofitJob job){
         if(job == null || job.upperBlock == null || Vars.state == null || !Vars.state.isGame() || Vars.world == null) return null;
@@ -368,6 +404,7 @@ public final class SubfloorRenderer{
         Team team = Vars.player.team();
 
         if(SubfloorRules.isUnderlay(selected)){
+            if(SubfloorInput.isMatrixActive()) return;
             Tile tile = Vars.world.tileWorld(Core.input.mouseWorldX(), Core.input.mouseWorldY());
             if(tile == null) return;
             Building target = tile.build;

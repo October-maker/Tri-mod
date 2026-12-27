@@ -9,13 +9,20 @@ import arc.util.Log;
 import arc.util.Time;
 import mindustry.Vars;
 import mindustry.content.Planets;
+import mindustry.core.GameState;
 import mindustry.ctype.UnlockableContent;
 import mindustry.game.EventType;
 import mindustry.gen.Sounds;
+import mindustry.io.SaveFileReader;
+import mindustry.io.SaveVersion;
 import mindustry.type.Sector;
 import mindustry.type.SectorPreset;
 import mindustry.ui.Menus;
 import triangle.content.MailMain;
+
+import java.io.DataInput;
+import java.io.DataOutput;
+import java.io.IOException;
 
 /**
  * 三角通讯收件箱逻辑：信件清单、战役进度解锁、已读/附件/回信状态持久化。
@@ -31,6 +38,13 @@ public class TriInbox{
     public static final String ATTACH_PREFIX = "tri-mail-attach-";
     /** 回信状态在 Core.settings 中的键前缀（发送后记忆，可被“重置战役信件”按钮清除）。 */
     public static final String REPLY_PREFIX = "tri-mail-reply-";
+    /** 已回信状态写入存档时使用的自定义存档块名称。 */
+    public static final String REPLY_SAVE_CHUNK = "tri-mail-replied";
+    /** 当前存档内已回信邮件：在有存档块时以它为准，避免频繁重载/重开时反复触发回信流程。 */
+    private static final ObjectSet<String> saveReplied = new ObjectSet<>();
+    /** 读档过程中由自定义块读出的暂存快照；真正进入世界后再替换当前对局状态。 */
+    private static ObjectSet<String> pendingReplySnapshot;
+    private static boolean replyPersistenceInit = false;
     /** 详情页“已读”按钮置灰状态在 Core.settings 中的键前缀（点击后记忆）。 */
     public static final String READBTN_PREFIX = "tri-mail-readbtn-";
     /** “收到新邮件”提示已显示状态在 Core.settings 中的键前缀（每封邮件只提示一次）。 */
@@ -154,16 +168,20 @@ public class TriInbox{
         return Core.settings.getBool(ATTACH_PREFIX + mailKey, false);
     }
 
-    /** 收取附件：执行 md 附件块里的脚本（留空时默认调 collect），成功后标记为已收取。 */
-    public static void collectAttachment(TriMail mail){
-        if(attachmentCollected(mail)) return; // 已收取则不重复执行
+    /** 收取附件：执行该邮件全部附件块里的脚本（留空时默认调 collect），成功后标记为已收取。 */
+    public static boolean collectAttachment(TriMail mail){
+        if(mail == null || mail.doc == null || attachmentCollected(mail)) return false; // 已收取则不重复执行
 
-        String script = mail.doc == null ? null : mail.doc.attachScript;
-        if(MailScript.run(mail.key, script, "collect") == 0){
+        int executed = 0;
+        for(MailDoc.Attachment attachment : mail.doc.attachments){
+            executed += MailScript.run(mail.key, attachment.script, "collect");
+        }
+        if(executed == 0){
             Log.err("[TMail] Attachment of '@' has no collect action.", mail.key);
-            return;
+            return false;
         }
         Core.settings.put(ATTACH_PREFIX + mail.key, true);
+        return true;
     }
 
     /** 附件动作：强制解锁指定内容（科技）。剧情模式信件可用。 */
@@ -173,14 +191,111 @@ public class TriInbox{
 
     // ---------- 回信 ----------
 
-    /** 该邮件是否已回信（发送过回信，状态已持久化记忆）。 */
+    /**
+     * 注册“已回信”自定义存档块（仅在模组启动时调用一次）。
+     *
+     * <p>存档写入当前已回信邮件 key 列表；读档时先暂存快照，等真正进入世界后替换当前对局状态，
+     * 避免存档预览/重写（如调试终端解包存档）误改正在进行的对局。
+     * 无该块的旧存档沿用原 Core.settings 记忆，兼容已有进度。
+     */
+    public static void initReplyPersistence(){
+        if(replyPersistenceInit) return;
+        replyPersistenceInit = true;
+        SaveVersion.addCustomChunk(REPLY_SAVE_CHUNK, new SaveFileReader.CustomChunk(){
+            @Override
+            public void write(DataOutput out) throws IOException{
+                ObjectSet<String> keys = snapshotForWrite();
+                out.writeInt(1);
+                out.writeInt(keys.size);
+                for(String key : keys){
+                    out.writeUTF(key);
+                }
+            }
+
+            @Override
+            public void read(DataInput in) throws IOException{
+                int version = in.readInt();
+                if(version != 1) throw new IOException("Unsupported " + REPLY_SAVE_CHUNK + " chunk version: " + version);
+                int count = in.readInt();
+                if(count < 0 || count > 65536) throw new IOException("Invalid replied mail count: " + count);
+                ObjectSet<String> snapshot = new ObjectSet<>();
+                for(int i = 0; i < count; i++){
+                    snapshot.add(in.readUTF());
+                }
+                pendingReplySnapshot = snapshot;
+                // 自定义块在地图数据之后读出；下一帧（读档流程已把状态切为 playing）再应用快照。
+                Core.app.post(TriInbox::applyPendingReplies);
+            }
+
+            @Override
+            public void read(DataInput in, int version) throws IOException{
+                read(in);
+            }
+
+            @Override
+            public boolean shouldWrite(){
+                return Vars.state != null && (Vars.state.isGame() || pendingReplySnapshot != null);
+            }
+        });
+        Events.on(EventType.WorldLoadEvent.class, e -> applyPendingReplies());
+        Events.on(EventType.StateChangeEvent.class, e -> {
+            if(e.to == GameState.State.playing) applyPendingReplies();
+        });
+    }
+
+    /** 写存档时使用当前对局运行状态；调试终端重写菜单状态存档时沿用刚读出的快照。 */
+    private static ObjectSet<String> snapshotForWrite(){
+        if((Vars.state == null || !Vars.state.isGame()) && pendingReplySnapshot != null){
+            return pendingReplySnapshot;
+        }
+        return saveReplied;
+    }
+
+    /** 真正进入世界后应用存档块：有快照则覆盖当前对局回信状态并同步设置页记忆；旧存档则迁移全局记忆。 */
+    private static void applyPendingReplies(){
+        if(Vars.state == null || !Vars.state.isGame()) return;
+        ObjectSet<String> snapshot = pendingReplySnapshot;
+        pendingReplySnapshot = null;
+        saveReplied.clear();
+        if(snapshot != null){
+            saveReplied.addAll(snapshot);
+            for(TriMail mail : mails){
+                if(mail.doc == null || !mail.doc.hasReply()) continue;
+                if(saveReplied.contains(mail.key)){
+                    Core.settings.put(REPLY_PREFIX + mail.key, true);
+                }else{
+                    Core.settings.remove(REPLY_PREFIX + mail.key);
+                }
+            }
+        }else{
+            for(TriMail mail : mails){
+                if(mail.doc != null && mail.doc.hasReply() && Core.settings.getBool(REPLY_PREFIX + mail.key, false)){
+                    saveReplied.add(mail.key);
+                }
+            }
+        }
+    }
+
+    /** 该邮件是否已回信：游戏内以当前存档块为准；星球界面/主菜单等无存档场景沿用持久设置。 */
     public static boolean isReplied(TriMail mail){
+        if(mail == null) return false;
+        if(Vars.state != null && Vars.state.isGame()) return saveReplied.contains(mail.key);
         return Core.settings.getBool(REPLY_PREFIX + mail.key, false);
     }
 
-    /** 标记为已回信（发送按钮点击时调用；“重置战役信件”按钮会清除该状态）。 */
+    /** 标记为已回信：当前对局状态立即生效并记入全局设置；写存档时随自定义块固化进存档。 */
     public static void markReplied(TriMail mail){
+        if(mail == null) return;
+        if(Vars.state != null && Vars.state.isGame()){
+            saveReplied.add(mail.key);
+        }
         Core.settings.put(REPLY_PREFIX + mail.key, true);
+    }
+
+    /** 清除当前对局内已回信状态（供“重置战役信件”按钮立即生效；存档文件在下次保存时更新）。 */
+    public static void clearRepliedState(){
+        saveReplied.clear();
+        pendingReplySnapshot = null;
     }
 
     // ---------- 已读按钮 ----------

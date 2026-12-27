@@ -4,14 +4,19 @@ import arc.Events;
 import arc.math.geom.Point2;
 import arc.struct.IntMap;
 import arc.struct.ObjectSet;
+import arc.struct.Queue;
 import arc.struct.Seq;
 import arc.util.Log;
 import arc.util.Time;
 import arc.util.io.Reads;
 import arc.util.io.Writes;
 import mindustry.Vars;
+import mindustry.ai.UnitCommand;
+import mindustry.ai.types.BuilderAI;
+import mindustry.ai.types.CommandAI;
 import mindustry.content.Blocks;
 import mindustry.core.GameState;
+import mindustry.entities.units.BuildPlan;
 import mindustry.game.EventType;
 import mindustry.game.Team;
 import mindustry.gen.Building;
@@ -46,7 +51,9 @@ import java.io.DataInputStream;
 import java.io.DataOutput;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.Iterator;
+import java.util.Map;
 
 /** 底置物流管运行时系统：层生命周期、覆盖对账、共享库存传输、存档与联网同步。 */
 public final class SubfloorSystem{
@@ -58,6 +65,8 @@ public final class SubfloorSystem{
     private static long revision;
     private static Snapshot pendingSnapshot;
     private static boolean clientRequested;
+    /** 同队自动建造单位 id -> 其正在响应的整栋补铺任务 id（仅运行时，不写入存档）。 */
+    private static final HashMap<Integer, Integer> retrofitAssignments = new HashMap<>();
 
     private SubfloorSystem(){}
 
@@ -167,6 +176,7 @@ public final class SubfloorSystem{
         syncAccumulator = 0f;
         dirty = false;
         clientRequested = false;
+        retrofitAssignments.clear();
         SubfloorPlanner.reset();
         SubfloorBlueprint.reset();
         if(pendingSnapshot != null){
@@ -179,6 +189,7 @@ public final class SubfloorSystem{
     private static void onReset(){
         SubfloorLayer.current = null;
         pendingSnapshot = null;
+        retrofitAssignments.clear();
         SubfloorPlanner.reset();
         SubfloorBlueprint.reset();
     }
@@ -212,6 +223,7 @@ public final class SubfloorSystem{
             enforceJobsDisabled();
         }else{
             reconcileJobs();
+            syncRetrofitRequests(SubfloorLayer.current);
             updateRetrofitJobs();
         }
 
@@ -327,6 +339,7 @@ public final class SubfloorSystem{
             SubfloorRetrofitJob job = alreadyDone.get(i);
             if(layer.jobs.get(Point2.pack(job.ox, job.oy)) != job) continue;
             layer.jobs.remove(Point2.pack(job.ox, job.oy));
+            clearRetrofitRequest(job);
             Building target = Vars.world.build(job.ox, job.oy);
             if(target != null && target.block == job.upperBlock && target.team == job.team){
                 target.enabled = job.prevEnabled;
@@ -338,15 +351,184 @@ public final class SubfloorSystem{
         }
     }
 
-    /** 按原版建造速度公式，用玩家/同队建造单位推进所有补铺施工任务。 */
-    private static void updateRetrofitJobs(){
-        SubfloorLayer layer = SubfloorLayer.current;
-        if(layer == null || Vars.world == null || layer.jobs.size == 0) return;
+    /** 收集并按任务 id 排序，保证多个补铺任务之间分配/推进顺序稳定。 */
+    private static java.util.ArrayList<SubfloorRetrofitJob> collectJobs(SubfloorLayer layer){
         java.util.ArrayList<SubfloorRetrofitJob> list = new java.util.ArrayList<>();
+        if(layer == null) return list;
         for(IntMap.Entry<SubfloorRetrofitJob> e : layer.jobs.entries()){
             if(e.value != null) list.add(e.value);
         }
         list.sort((a, b) -> Integer.compare(a.id, b.id));
+        return list;
+    }
+
+    /** 创建给原版 BuilderComp/BuilderAI 使用的代理 BuildPlan：立即标记 initialized，避免落进真正的 beginPlace。 */
+    private static BuildPlan createProxyPlan(SubfloorRetrofitJob job){
+        BuildPlan plan = new BuildPlan(job.ox, job.oy, 0, TriLogistics.subfloorRetrofitRequest, null);
+        plan.initialized = true;
+        return plan;
+    }
+
+    /** 只有处于原版自动/协助建造控制下的单位才承接补铺请求；玩家自己当前控制的单位不注入计划队列。 */
+    private static boolean isAutoBuilderUnit(Unit unit){
+        Object ctrl = unit.controller();
+        if(ctrl instanceof BuilderAI) return true;
+        if(ctrl instanceof CommandAI commandAI){
+            UnitCommand command = commandAI.currentCommand();
+            return command == UnitCommand.rebuildCommand || command == UnitCommand.assistCommand;
+        }
+        return false;
+    }
+
+    private static boolean hasNonProxyPlans(Unit unit){
+        Queue<BuildPlan> plans = unit.plans();
+        if(plans == null || plans.size == 0) return false;
+        Block proxy = TriLogistics.subfloorRetrofitRequest;
+        for(int i = 0; i < plans.size; i++){
+            BuildPlan plan = plans.get(i);
+            if(plan != null && plan.block != proxy) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasAnyProxyPlan(Unit unit){
+        Queue<BuildPlan> plans = unit.plans();
+        if(plans == null || plans.size == 0) return false;
+        Block proxy = TriLogistics.subfloorRetrofitRequest;
+        for(int i = 0; i < plans.size; i++){
+            BuildPlan plan = plans.get(i);
+            if(plan != null && plan.block == proxy) return true;
+        }
+        return false;
+    }
+
+    private static void removeProxyPlans(Unit unit, SubfloorRetrofitJob job){
+        if(unit == null) return;
+        Queue<BuildPlan> plans = unit.plans();
+        if(plans == null || plans.size == 0) return;
+        Block proxy = TriLogistics.subfloorRetrofitRequest;
+        for(int i = plans.size - 1; i >= 0; i--){
+            BuildPlan plan = plans.get(i);
+            if(plan == null || plan.block != proxy) continue;
+            if(job == null || (plan.x == job.ox && plan.y == job.oy)){
+                plans.removeIndex(i);
+            }
+        }
+    }
+
+    /** 这是同队建造单位正在响应的整栋补铺请求；返回该单位是否仍保持响应。 */
+    private static boolean ensureUnitProxyPlan(Unit unit, SubfloorRetrofitJob job){
+        Queue<BuildPlan> plans = unit.plans();
+        if(plans == null) return false;
+        Block proxy = TriLogistics.subfloorRetrofitRequest;
+        BuildPlan match = null;
+        for(int i = plans.size - 1; i >= 0; i--){
+            BuildPlan plan = plans.get(i);
+            if(plan == null || plan.block != proxy) continue;
+            if(match == null && plan.x == job.ox && plan.y == job.oy){
+                match = plan;
+                plan.initialized = true;
+            }else{
+                plans.removeIndex(i);
+            }
+        }
+        if(match != null) return true;
+        // 已在建造范围内时原版 BuilderComp 会逐帧消耗该代理计划；重新补回以保持单位停在目标旁
+        //（plan.initialized=true，因此 BuilderComp 只会丢弃它而不会触发真实 beginPlace）。
+        if(!inBuilderRange(unit, job)) return false;
+        unit.addBuild(createProxyPlan(job), false);
+        return true;
+    }
+
+    private static void clearRetrofitRequest(SubfloorRetrofitJob job){
+        if(job == null) return;
+        retrofitAssignments.entrySet().removeIf(e -> e.getValue() == job.id);
+        if(Groups.unit != null){
+            for(Unit unit : Groups.unit){
+                removeProxyPlans(unit, job);
+            }
+        }
+    }
+
+    private static void clearAllRetrofitRequests(){
+        retrofitAssignments.clear();
+        if(Groups.unit != null){
+            for(Unit unit : Groups.unit){
+                removeProxyPlans(unit, null);
+            }
+        }
+    }
+
+    /**
+     * 把正在进行的整栋补铺任务作为建造请求投递给同队自动建造单位：
+     * 给空闲的 BuilderAI/重建命令单位放入一个原版 BuildPlan（代理方块 + initialized=true），
+     * 让原版 BuilderAI 负责寻路移动、BuilderComp 负责朝向/光束/音效表现；
+     * 实际进度仍由 updateRetrofitJobs 按原版建造公式推进。
+     */
+    private static void syncRetrofitRequests(SubfloorLayer layer){
+        if(layer == null || Vars.world == null || layer.jobs.size == 0){
+            if(!retrofitAssignments.isEmpty()) clearAllRetrofitRequests();
+            return;
+        }
+        java.util.ArrayList<SubfloorRetrofitJob> jobs = collectJobs(layer);
+        HashMap<Integer, SubfloorRetrofitJob> byId = new HashMap<>();
+        java.util.HashSet<Integer> assignedJobs = new java.util.HashSet<>();
+        for(int i = 0; i < jobs.size(); i++){
+            byId.put(jobs.get(i).id, jobs.get(i));
+        }
+
+        Iterator<Map.Entry<Integer, Integer>> it = retrofitAssignments.entrySet().iterator();
+        while(it.hasNext()){
+            Map.Entry<Integer, Integer> entry = it.next();
+            Unit unit = findUnitById(entry.getKey());
+            SubfloorRetrofitJob job = byId.get(entry.getValue());
+            if(unit == null || unit.dead() || job == null || unit.team != job.team || !isAutoBuilderUnit(unit)){
+                removeProxyPlans(unit, job);
+                it.remove();
+                continue;
+            }
+            if(hasNonProxyPlans(unit) || !ensureUnitProxyPlan(unit, job)){
+                removeProxyPlans(unit, job);
+                it.remove();
+                continue;
+            }
+            assignedJobs.add(job.id);
+        }
+
+        // 为还没有单位响应的补铺任务挑选最近的一个空闲同队自动建造单位。
+        for(int j = 0; j < jobs.size(); j++){
+            SubfloorRetrofitJob job = jobs.get(j);
+            if(job == null || assignedJobs.contains(job.id)) continue;
+            float wx = job.ox * Vars.tilesize + job.upperBlock.offset;
+            float wy = job.oy * Vars.tilesize + job.upperBlock.offset;
+            Unit best = null;
+            float bestDst = Float.MAX_VALUE;
+            for(Unit unit : Groups.unit){
+                if(unit == null || unit.dead() || unit.team != job.team || unit.type == null) continue;
+                if(Vars.player != null && unit == Vars.player.unit()) continue;
+                if(retrofitAssignments.containsKey(unit.id)) continue;
+                if(!isAutoBuilderUnit(unit)) continue;
+                if(unit.type.buildSpeed <= 0f || unit.buildSpeedMultiplier <= 0f) continue;
+                if(hasNonProxyPlans(unit) || hasAnyProxyPlan(unit)) continue;
+                float dst = unit.dst2(wx, wy);
+                if(dst < bestDst){
+                    bestDst = dst;
+                    best = unit;
+                }
+            }
+            if(best != null){
+                retrofitAssignments.put(best.id, job.id);
+                assignedJobs.add(job.id);
+                best.addBuild(createProxyPlan(job), false);
+            }
+        }
+    }
+
+    /** 按原版建造速度公式，用玩家/同队建造单位推进所有补铺施工任务。 */
+    private static void updateRetrofitJobs(){
+        SubfloorLayer layer = SubfloorLayer.current;
+        if(layer == null || Vars.world == null || layer.jobs.size == 0) return;
+        java.util.ArrayList<SubfloorRetrofitJob> list = collectJobs(layer);
         ObjectSet<Unit> busy = new ObjectSet<>();
         for(int i = 0; i < list.size(); i++){
             SubfloorRetrofitJob job = list.get(i);
@@ -447,6 +629,7 @@ public final class SubfloorSystem{
         finishCover(job.upperBlock, bx, by, team);
         rebindAllShells();
         layer.jobs.remove(Point2.pack(bx, by));
+        clearRetrofitRequest(job);
         target.enabled = job.prevEnabled;
         markDirty();
     }
@@ -455,6 +638,7 @@ public final class SubfloorSystem{
         SubfloorLayer layer = SubfloorLayer.current;
         if(layer == null || job == null) return;
         layer.jobs.remove(Point2.pack(job.ox, job.oy));
+        clearRetrofitRequest(job);
         if(Vars.world != null){
             Building target = Vars.world.build(job.ox, job.oy);
             if(target != null && target.block == job.upperBlock && target.team == job.team){
@@ -1204,6 +1388,7 @@ public final class SubfloorSystem{
         }
         if(SubfloorLayer.current == null) createLayer();
         SubfloorLayer layer = SubfloorLayer.current;
+        clearAllRetrofitRequests();
         Seq<SubfloorRetrofitJob> oldJobs = new Seq<>();
         for(IntMap.Entry<SubfloorRetrofitJob> e : layer.jobs.entries()){
             if(e.value != null) oldJobs.add(e.value);

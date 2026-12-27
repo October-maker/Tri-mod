@@ -14,7 +14,8 @@ import java.util.regex.Pattern;
  *   <li>{@code # / ## / ###} 标题、普通段落、{@code -} / {@code 1.} 列表、{@code >} 引用、{@code ---} 分割线</li>
  *   <li>{@code ![alt](path)} 与 {@code ![alt](path){w=240}} 图片</li>
  *   <li>行内样式 {@code **粗体**}、{@code *斜体*}、`` `代码` ``、{@code ~~删除~~}，以及引擎原有的 {@code [#FF6666]} 等标记</li>
- *   <li>围栏脚本块：{@code attach} / {@code reply} / {@code tri}</li>
+ *   <li>围栏脚本块：{@code attach} / {@code reply} / {@code tri}；{@code attach} 可用
+ *       {@code title="..." image="附件图路径"} 指定附件标题与收件展示图，可写多个 attach 块</li>
  * </ul>
  */
 public final class MailParser{
@@ -163,9 +164,11 @@ public final class MailParser{
         switch(lang){
             case "attach" -> {
                 String title = attr(info, "title");
+                String image = attr(info, "image");
+                if(image.isEmpty()) image = attr(info, "img");
                 doc.attachTitle = title;
                 doc.attachScript = body.trim();
-                doc.attach(title);
+                doc.attach(title, body.trim(), image);
             }
             case "reply" -> {
                 doc.replySpeed = parseFloat(attr(info, "speed"), -1f);

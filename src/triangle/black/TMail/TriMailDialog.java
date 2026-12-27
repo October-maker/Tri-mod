@@ -35,8 +35,9 @@ import arc.struct.ObjectMap;
 import arc.struct.Seq;
 import arc.util.Align;
 import arc.util.Log;
+import arc.util.Scaling;
+import arc.util.Time;
 import mindustry.gen.Tex;
-import mindustry.ui.Styles;
 import mindustry.ui.dialogs.BaseDialog;
 import triangle.black.TriDraw.TriDrawIcon;
 import triangle.black.TriSetting;
@@ -71,7 +72,8 @@ public class TriMailDialog{
     /** TMail 分割线线宽；MailRenderer 复用。 */
     static final float DIVIDER_THICKNESS = 2f;
     static final float SLIDE_IN_DURATION = 0.4f;
-    static final float CONTENT_SWEEP_DURATION = 0.2f;
+    /** 旧内容组列表滑出屏幕的时长（秒）：筛选切换、刷新、打开详情等所有删旧列表场景统一使用。 */
+    static final float CONTENT_SWEEP_DURATION = 0.3f;
 
     // ===== 入场 / 列表重建动画参数 =====
 
@@ -87,6 +89,8 @@ public class TriMailDialog{
     private static final float CONTENT_ENTER_DURATION = 0.55f;
     /** 删除旧列表前，旧列表通过调整滚动程度向下滚出屏幕的时长（秒）。 */
     private static final float CONTENT_EXIT_DURATION = 0.28f;
+    /** 关闭 Tmail 页面时内容列表额外放慢的滑出时长（秒），与旧内容组删旧列表滑动时长保持一致。 */
+    private static final float INBOX_EXIT_CONTENT_SLIDE_DURATION = CONTENT_SWEEP_DURATION;
 
     // ===== 卡片 / 详情尺寸 =====
 
@@ -190,6 +194,79 @@ public class TriMailDialog{
         {2410f, 1625f, 426f, 135f}
     };
 
+    // ===== 信件详情页（按 3840x2160 参考图坐标，运行时按屏幕等比缩放）=====
+
+    private static final float DETAIL_REF_WIDTH = 3840f;
+    private static final float DETAIL_REF_HEIGHT = 2160f;
+    /** 详情页整体向下偏移的参考像素，用于把页面整体视觉中心对齐到屏幕中心。 */
+    private static final float DETAIL_PAGE_DOWN_OFFSET_REF = 55f;
+    /** 详情页主框、左上 esc、下左/中/右按键的参考矩形：{x, y(距顶部), width, height}。 */
+    private static final float[] DETAIL_MAIN_RECT = {1344f, 333f, 1150f, 1193f};
+    private static final float[] DETAIL_ESC_RECT = {1425f, 166f, 275f, 95f};
+    private static final float[] DETAIL_LEFT_RECT = {1101f, 1155f, 482f, 478f};
+    private static final float[] DETAIL_MIDDLE_RECT = {1668f, 1584f, 498f, 138f};
+    private static final float[] DETAIL_RIGHT_RECT = {2257f, 1155f, 482f, 478f};
+    /** 主框内可用于信件正文的区域（相对主框左上角的参考像素）。 */
+    private static final float DETAIL_CONTENT_OFFSET_X = 110f;
+    private static final float DETAIL_CONTENT_OFFSET_Y = 70f;
+    private static final float DETAIL_CONTENT_WIDTH_REF = 930f;
+    private static final float DETAIL_CONTENT_HEIGHT_REF = 720f;
+    /** 回信页面相对来信详情页的整体位移：整页向下 50，esc 另外向左 200（参考像素，随屏幕等比缩放）。 */
+    private static final float DETAIL_REPLY_DOWN_OFFSET_REF = 50f;
+    private static final float DETAIL_REPLY_ESC_LEFT_OFFSET_REF = 200f;
+    /** 来信原文缩略图：高度与主页面信件缩略卡一致，宽度为其 2/3；与 main 顶边间距、起始内缩（参考像素）。 */
+    private static final float DETAIL_REPLY_THUMB_WIDTH = CARD_WIDTH * 2f / 3f;
+    private static final float DETAIL_REPLY_THUMB_HEIGHT = CARD_HEIGHT;
+    private static final float DETAIL_REPLY_THUMB_GAP_REF = 30f;
+    private static final float DETAIL_REPLY_THUMB_START_INSET_REF = 16f;
+    /** 原文缩略图滑出/滑回动画时长（秒）。 */
+    private static final float DETAIL_REPLY_THUMB_ANIM_DURATION = 0.45f;
+    /** 原信页与回信页互换时的动画加速倍率（主框退场/入场与缩略图互换同步加速）。 */
+    private static final float DETAIL_REPLY_SWITCH_SPEED = 2f;
+    /** 详情页入场：-back 先淡入，随后 -base 从略小尺寸弹起，文字跟随淡入。 */
+    private static final float DETAIL_BACK_FADE_DURATION = 0.16f;
+    private static final float DETAIL_BASE_DELAY = 0.12f;
+    private static final float DETAIL_BASE_POP_DURATION = 0.30f;
+    private static final float DETAIL_BASE_START_SCALE = 0.86f;
+    private static final float DETAIL_CONTENT_FADE_DURATION = 0.20f;
+    /** nosignal 状态下，-bottom 描边透明度（变浅）。 */
+    private static final float BUTTON_NOSIGNAL_BOTTOM_ALPHA = 0.32f;
+    /** 回信打字期间回信按钮处于启用但置灰状态时的 -bottom 透明度。 */
+    private static final float BUTTON_PENDING_BOTTOM_ALPHA = 0.32f;
+    /** 置灰/禁用状态（按钮耗尽后不可交互）的整体透明度。 */
+    private static final float BUTTON_DISABLED_ALPHA = 0.45f;
+    /** 回信点击发信后，暂显“已发信”并恢复完整回信页的时长（秒）。 */
+    private static final float DETAIL_REPLY_SENT_DURATION = 1.5f;
+    /**
+     * 详情页 main 组三维块高度相对“以 (n-1)*d 为底反推高度”的放大倍数，用来拔高 main 组 base/正文层。
+     * 1 为按钮同款公式 H=D*(n-1)/n；当前 1.5 表示把 main 组的块高再抬高到 1.5 倍。
+     */
+    private static final float DETAIL_MAIN_BLOCK_HEIGHT_GAIN = 1.5f;
+    /**
+     * 详情页 esc 键的天球/三维块强度倍率：esc 体积小且离屏幕中心远，按按钮统一参数时透视位移相对自身过大。
+     * 1 为其他详情按钮的标准强度，当前 0.5 将 esc 的三维块深度与天球倾斜/偏移一起减半。
+     */
+    private static final float DETAIL_ESC_SPHERE_EFFECT_SCALE = 0.5f;
+
+    // ===== 收取附件时的居中展示动画 =====
+    /** 附件图像正方形边长（固定像素，不随屏幕分辨率缩放）。 */
+    private static final float ATTACH_RECEIPT_IMAGE_SIZE_PX = 96f;
+    /** 多个附件图像之间的间距占图像边长的比例。 */
+    private static final float ATTACH_RECEIPT_IMAGE_GAP_FACTOR = 0.16f;
+    /** 两条横线与图像组左右边缘的间隔（半个附件贴图大小）。 */
+    private static final float ATTACH_RECEIPT_LINE_GAP_FACTOR = 0.5f;
+    /** 图像从 0.5 放大到 1、透明度 0→1，两条横线从屏幕左右两边向中间延长至图像组两侧的时长（秒）。 */
+    private static final float ATTACH_RECEIPT_ENTER_DURATION = 0.35f;
+    /** 入场完成后停留时长（秒）。 */
+    private static final float ATTACH_RECEIPT_HOLD_DURATION = 1.5f;
+    /** 自动淡出时长（秒）。 */
+    private static final float ATTACH_RECEIPT_FADE_DURATION = 0.28f;
+    /** 两条横线线宽与透明度。 */
+    private static final float ATTACH_RECEIPT_LINE_THICKNESS = 2.5f;
+    private static final float ATTACH_RECEIPT_LINE_ALPHA = 0.75f;
+    /** 附件展示期间压暗背景的黑色蒙层最大透明度。 */
+    private static final float ATTACH_RECEIPT_DIM_ALPHA = 0.55f;
+
     // ===== 按钮三层视差参数（沿屏幕中心 → 按钮容器中心的方向排列）=====
 
     /** -back 背景贴图的透明度：颜色取信件卡片灰底 {@link #CARD_BG_COLOR}，再用透明度减淡拟合。 */
@@ -215,6 +292,11 @@ public class TriMailDialog{
 
     /** 鼠标天球效果统一加强倍数（倾斜角与偏移系数一起放大），让鼠标变化与滚动滑动更容易区分。 */
     private static final float SPHERE_MOUSE_EFFECT_BOOST = 1.5f;
+    /**
+     * 天球效果的基础强度倍数 i（无单位），同时用于按钮三维块的整套刚性旋转与偏移。
+     * 按钮不再给 back/bottom/ui 分别乘 i*n、i*(n+m)；层间透视差由三维块厚度和 Z 深度投影产生。
+     */
+    private static final float SPHERE_EFFECT_I = 1f;
 
     /** 按钮组（两侧按钮层）到达屏幕边缘时的最大倾斜角（度）：原 ±6° × 1.5 = ±9°。 */
     private static final float BUTTON_SPHERE_MAX_TILT_DEGREES = 6f * SPHERE_MOUSE_EFFECT_BOOST;
@@ -238,6 +320,13 @@ public class TriMailDialog{
     private static final float LINE_SPHERE_OFFSET_FACTOR = 0.015f * SPHERE_MOUSE_EFFECT_BOOST;
     /** -line2 层偏移系数：最弱。 */
     private static final float LINE2_SPHERE_OFFSET_FACTOR = 0.005f * SPHERE_MOUSE_EFFECT_BOOST;
+    /**
+     * 按钮三维块：贴图中心不再做 d / n*d / (n+m)*d 的默认屏幕偏移，三层共用按钮容器中心作为世界坐标；
+     * 以期望的总屏幕径向位移 L=(n+m-1)*d 作为底，用透视相似三角形反推块高：
+     * h = D*L/(d+L) = D*(n+m-1)/(n+m)（D 为相机到 UI 平面的距离）。
+     * back 位于 z=0，bottom 取子底边 (n-1)*d 反推的 z_bottom=D*(n-1)/n，
+     * ui 位于块高 z_ui=H；三层共享基础强度 i，由三维投影自然得到原 d / n*d / (n+m)*d 的投影中心。
+     */
 
     // ===== 内容滚动驱动的“天球滑动”参数 =====
     // 按列表滚动速度产生竖直方向的瞬时偏移（方向与内容滚动方向相反），速度停下后平滑回到原位。
@@ -265,11 +354,11 @@ public class TriMailDialog{
     static BaseDialog inbox;
     static Table lastContent;
     /** 当前打开的详情根节点（无详情时为 null）；供 TriMailRefreshController 判断是否有详情打开。 */
-    static Table activeDetail;
+    static Stack activeDetail;
     /** 调试版没有“获取最新资讯”按钮，恒为 null；保留字段供 TriMailRefreshController 编译引用。 */
     static TextButton latestInfoButton;
     static boolean storyScope = true;
-    /** 调试版没有退出动画，恒为 false；保留字段供 TriMailRefreshController 编译引用。 */
+    /** 正在播放退出 Tmail 的主页面退场动画；期间阻止重复退出与刷新操作。 */
     static boolean exitAnimating;
 
     private static TriBlurBackground blur;
@@ -280,6 +369,14 @@ public class TriMailDialog{
     private static ButtonLayer sideButtonLayer;
     /** 内容层 + 按钮层的整体大组；内容层与按钮层分别包装在各自的 SphereGroup 中，倾斜程度互相独立。 */
     private static Stack pageGroup;
+    /** 主页面与详情页共用的页面宿主：两套 UI 作为同一容器内的两层切换。 */
+    private static Stack pageHost;
+    /** 详情页切换状态：0=空闲，1=主页面退场去详情，2=详情退场回主页面。 */
+    private static int detailTransition = 0;
+    /** 详情切换代次：页面清空/切换被取消时递增，使旧回调失效。 */
+    private static int detailTransitionToken = 0;
+    /** 退出 Tmail 退场动画代次：页面关闭/清空时递增，使旧退场回调失效。 */
+    private static int exitTransitionToken = 0;
     /** 内容层（信件列表 + 详情页）的透视倾斜容器。 */
     private static SphereGroup contentSphere;
     /** -line（含 -tri）所在层的透视倾斜容器：强度介于按钮组与内容组之间。 */
@@ -291,6 +388,13 @@ public class TriMailDialog{
     /** -line + -tri 覆盖层与 -line2 覆盖层引用：用于只在打开界面时播放入场动画。 */
     private static TmailLineOverlay lineOverlay;
     private static TmailLineOverlay line2Overlay;
+    /** 详情页主框层与按键层（用于详情页内部状态更新与回信纸挂载）。 */
+    private static DetailFrameLayer detailFrameLayer;
+    private static DetailButtonLayer detailButtonLayer;
+    private static SphereGroup detailFrameSphere;
+    private static SphereGroup detailButtonSphere;
+    /** 收取附件时居中显示的图像/两侧线动画；随详情页一起销毁。 */
+    private static AttachmentReceiptOverlay attachmentReceiptOverlay;
     private static float animSpeed = 1f;
 
     /** 当前列表筛选模式；默认“全部”，四个筛选按键互斥且始终有一个处于接通状态。 */
@@ -470,10 +574,15 @@ public class TriMailDialog{
 
         if(inbox == null){
             inbox = new BaseDialog("");
-            // 支持键盘 ESC（及移动端返回键）直接退出 Tmail
-            inbox.closeOnBack();
+            // 支持键盘 ESC（及移动端返回键）：主页播放主节点退场动画后关闭；详情页则先返回主页面
+            inbox.keyDown(code -> {
+                if(code == KeyCode.escape || code == KeyCode.back){
+                    requestExitInbox();
+                }
+            });
             // 原版底部退出键已移除，退出改由画面左侧的 esc 按钮或键盘 ESC 负责
             inbox.hidden(() -> {
+                exitTransitionToken++;
                 TriSetting.resumeGameAfterTmail();
                 exitAnimating = false;
                 if(blur != null){
@@ -513,14 +622,19 @@ public class TriMailDialog{
         }
     }
 
+    /** 取消正在进行的页面切换，使旧退场动画的回调失效。 */
+    private static void cancelDetailTransition(){
+        detailTransition = 0;
+        detailTransitionToken++;
+    }
+
     /** 清空页面内的 content（以及卡片引用）。 */
     static void clearPage(){
+        exitTransitionToken++;
+        exitAnimating = false;
+        cancelDetailTransition();
         cancelContentTransitions();
-        if(activeDetail != null){
-            activeDetail.clearActions();
-            activeDetail.remove();
-            activeDetail = null;
-        }
+        removeActiveDetail();
         cardNodes.clear();
         senderLabels.clear();
         listTable = null;
@@ -541,10 +655,13 @@ public class TriMailDialog{
      * 将刷新点列挂入与 line 贴图参数相同（倾斜、偏移、滚动滑动系数一致）的天球层。
      */
     static void installRefreshDots(TmailRefreshDotsOverlay dots){
-        if(activeDetail != null){
-            activeDetail.clearActions();
-            activeDetail.remove();
-            activeDetail = null;
+        cancelDetailTransition();
+        removeActiveDetail();
+        if(pageGroup != null){
+            pageGroup.clearActions();
+            pageGroup.color.a = 1f;
+            pageGroup.visible = true;
+            pageGroup.touchable = Touchable.childrenOnly;
         }
         // 点阵显示期间隐藏旧内容层及其天球容器，避免旧列表因滚动动画结束后回退到 ScrollPane 实际位置而重新露出。
         if(contentLayer != null){
@@ -608,9 +725,10 @@ public class TriMailDialog{
             buttonSphere = null;
         }
         pageGroup = null;
+        pageHost = null;
     }
 
-    /** 模组卸载时释放静态倾斜 shader（由主类 DisposeEvent 调用）。 */
+    /** 模组卸载时释放静态倾斜 shader 与共享天球离屏缓冲（由主类 DisposeEvent 调用）。 */
     public static void disposeRenderResources(){
         SphereGroup.disposeShader();
     }
@@ -728,6 +846,8 @@ public class TriMailDialog{
         lSphere.add(lOverlay);
 
         SphereGroup bSphere = new SphereGroup(BUTTON_SPHERE_MAX_TILT_DEGREES, BUTTON_SPHERE_OFFSET_FACTOR, 0f);
+        // 外层仅保留按钮分组与命中上下文；每个按钮内部三层共用基础强度 i，通过 planeZ 组成同一个三维块自动生成独立天球层
+        bSphere.setPerImageOnly(true);
         bSphere.add(buildSideButtons());
 
         Stack group = new Stack();
@@ -741,7 +861,13 @@ public class TriMailDialog{
         lineSphere = lSphere;
         buttonSphere = bSphere;
         pageGroup = group;
-        dlg.cont.add(group).grow();
+
+        // 主页面与详情页共用同一个页面宿主；详情页作为后加入的最上层子节点，切换时只改变层显隐。
+        Stack host = new Stack();
+        host.touchable = Touchable.childrenOnly;
+        host.add(group);
+        pageHost = host;
+        dlg.cont.add(host).grow();
         lastContent = content;
         return content;
     }
@@ -819,6 +945,11 @@ public class TriMailDialog{
      * 期间若页面被关闭或又触发了新的列表动画，旧回调会因代次不匹配而失效。
      */
     static void animateContentOut(Runnable onDone){
+        animateContentOut(CONTENT_SWEEP_DURATION, onDone);
+    }
+
+    /** 与 {@link #animateContentOut(Runnable)} 相同，但可指定列表滑出时长（关闭页面时用于放慢退场）。 */
+    static void animateContentOut(float durationSeconds, Runnable onDone){
         Table content = lastContent;
         MailList list = listTable;
         if(content == null || list == null){
@@ -833,7 +964,7 @@ public class TriMailDialog{
         final int token = ++contentAnimToken;
         list.startScrollAnimation(
                 list.currentEffectiveScroll(), list.bottomOutScroll(),
-                anim(CONTENT_SWEEP_DURATION), Interp.pow2In,
+                anim(Math.max(0.0001f, durationSeconds)), Interp.pow2In,
                 () -> {
                     // 删除阶段：此时临时滚动偏移仍保持在屏幕外，先删除旧列表；
                     // 随后再结束临时滚动偏移，避免 ScrollPane 实际滚动位置暴露旧卡片造成闪回。
@@ -917,9 +1048,11 @@ public class TriMailDialog{
         if(currentFilter == Filter.ALL) return;
         Core.app.post(() -> {
             if(inbox == null || !inbox.isShown() || listTable == null) return;
+            // 详情页显示期间主页面列表处于退场清空状态，返回主页面时会统一重建
+            if(activeDetail != null || detailTransition != 0) return;
             Seq<TriMail> shown = filteredMails();
             if(listMatches(listTable, shown)) return;
-            // 已读状态变化时只原地同步列表（可能正打开详情），不播放整表滚出/滚入，避免详情页一起移动
+            // 已读状态变化时只原地同步列表，不播放整表滚出/滚入
             populateList(listTable, shown);
         });
     }
@@ -942,7 +1075,7 @@ public class TriMailDialog{
     private static void onSideButtonClicked(String name){
         if(inbox == null || !inbox.isShown()) return;
         if("esc".equals(name)){
-            inbox.hide();
+            requestExitInbox();
             return;
         }
         if("re".equals(name)){
@@ -1020,12 +1153,17 @@ public class TriMailDialog{
      * @param onDone 旧列表与装饰线完全退场后的回调
      */
     static void playContentExitAnimation(Runnable onDone){
+        playContentExitAnimation(CONTENT_SWEEP_DURATION, onDone);
+    }
+
+    /** 内容组退场：可指定列表滑出时长，line 退场仍按自身时长，两者都完成后回调。 */
+    static void playContentExitAnimation(float contentDurationSeconds, Runnable onDone){
         final int[] remaining = {2};
         Runnable step = () -> {
             if(--remaining[0] == 0 && onDone != null) onDone.run();
         };
         playLineExitAnimation(step);
-        animateContentOut(step);
+        animateContentOut(contentDurationSeconds, step);
     }
 
     /**
@@ -1131,110 +1269,388 @@ public class TriMailDialog{
         }
     }
 
-    // ===== 详情页（无动效）=====
+    // ===== 详情页：独立全屏页面（main-back/base + esc + 左下中右按键 + 回信占位）=====
 
-    /** 立即打开某封邮件的详情页（不做过渡动效）：只显示居中详情卡片，不创建背景、不拦截空白处点击。 */
+    private static float detailScale(){
+        float sw = Core.graphics.getWidth(), sh = Core.graphics.getHeight();
+        if(sw <= 0f || sh <= 0f) return 1f;
+        return Math.min(sw / DETAIL_REF_WIDTH, sh / DETAIL_REF_HEIGHT);
+    }
+
+    /**
+     * 打开某封邮件的详情页：点击卡片后立刻在同一页面宿主最上层显示详情页并播放入场动画；
+     * 同时主页面在下方继续播放退场（按钮组错峰反向入场 + 内容组按刷新删旧列表退场），
+     * 等主页面两组都完全退场后再隐藏主页面节点，不再阻塞详情页的显示。
+     */
     private static void openDetail(TriMail mail){
-        if(Core.scene == null) return;
-        closeDetail();
+        if(Core.scene == null || inbox == null || !inbox.isShown() || mail == null) return;
+        if(activeDetail != null || detailTransition != 0 || refreshSequenceActive || contentSweepInProgress) return;
+        if(pageGroup == null || pageHost == null){
+            enterDetail(mail);
+            return;
+        }
 
-        // 打开即标记已读，并刷新卡片发件人高亮
+        detailTransition = 1;
+        final int token = ++detailTransitionToken;
+        pageGroup.touchable = Touchable.disabled;
+        // 主页面退场在下方继续播放；打开详情不截断按钮组的退场尾巴，等两组都播完再隐藏主页面。
+        // 同时让主界面整组淡出，全部退出并完全透明后隐藏，并把 alpha 复位为 1，避免下次打开递归变淡。
+        pageGroup.clearActions();
+        pageGroup.color.a = 1f;
+        final boolean[] exitDone = {false};
+        final boolean[] fadeDone = {false};
+        final Runnable[] finishHide = new Runnable[1];
+        finishHide[0] = () -> {
+            if(!exitDone[0] || !fadeDone[0]) return;
+            if(token != detailTransitionToken || detailTransition != 1 || inbox == null || !inbox.isShown()) return;
+            detailTransition = 0;
+            if(pageGroup != null){
+                pageGroup.color.a = 1f;
+                pageGroup.visible = false;
+                pageGroup.touchable = Touchable.childrenOnly;
+            }
+        };
+        float fadeDuration = sideButtonLayer != null
+            ? sideButtonLayer.exitTotalDuration()
+            : anim(BUTTON_ENTRANCE_POP_DURATION) + anim(BUTTON_ENTRANCE_FADE_DURATION);
+        pageGroup.addAction(Actions.sequence(
+            Actions.alpha(0f, Math.max(0.0001f, fadeDuration), Interp.pow2Out),
+            Actions.run(() -> {
+                fadeDone[0] = true;
+                finishHide[0].run();
+            })
+        ));
+        startMainPageExit(true, CONTENT_SWEEP_DURATION, () -> {
+            exitDone[0] = true;
+            finishHide[0].run();
+        });
+        // 详情页同一帧立刻创建、置顶并开始自己的入场动画
+        enterDetail(mail);
+    }
+
+    /**
+     * 退出 Tmail 界面：先在同一帧同时触发主页面按钮组退场（与入场同序：从左到右、从上到下）与内容组退场，
+     * 两组都完全退场后再关闭对话框。详情页内按返回键则先按详情页退场返回主页面。
+     */
+    private static void requestExitInbox(){
+        if(inbox == null || !inbox.isShown()) return;
+        if(activeDetail != null){
+            requestCloseDetail();
+            return;
+        }
+        if(detailTransition != 0 || exitAnimating) return;
+        if(pageGroup == null || pageHost == null){
+            TriModInfo.cancelRefresh();
+            TriMailRefreshController.cancelForExit();
+            refreshSeqToken++;
+            refreshSequenceActive = false;
+            inbox.hide();
+            return;
+        }
+        exitAnimating = true;
+        final int token = ++exitTransitionToken;
+        pageGroup.touchable = Touchable.disabled;
+        // 退出优先：打断远端刷新（旧网络回调失效）并卸载刷新页面（点阵/结果提示与挂起过渡全部清掉）
+        TriModInfo.cancelRefresh();
+        TriMailRefreshController.cancelForExit();
+        refreshSeqToken++;
+        refreshSequenceActive = false;
+        // 刷新加载态隐藏了内容层；Scene2D 的 Group.act 会跳过不可见子节点，导致 MailList 的滚出回调永远不触发。
+        // 这里恢复内容层可见性（刷新退场时列表已清空，不会闪回旧卡片），保证主页面退场动画正常走完。
+        if(contentLayer != null) contentLayer.visible = true;
+        if(contentSphere != null) contentSphere.visible = true;
+        startMainPageExit(false, INBOX_EXIT_CONTENT_SLIDE_DURATION, () -> {
+            if(token != exitTransitionToken || !exitAnimating || inbox == null || !inbox.isShown()) return;
+            exitAnimating = false;
+            inbox.hide();
+        });
+    }
+
+    /**
+     * 同一帧并行启动主页面按钮组与内容组退场。
+     * waitForButtons=true（打开详情）：等按钮组与内容组都完整退场后才回调，不截断按钮组。
+     * waitForButtons=false（关闭 Tmail 页面）：内容组按传入时长滑出，完成后回调关闭页面并截断按钮组剩余缓动。
+     */
+    private static void startMainPageExit(boolean waitForButtons, float contentExitDurationSeconds, Runnable onDone){
+        int[] remaining = {waitForButtons ? 2 : 1};
+        Runnable step = () -> {
+            if(--remaining[0] != 0) return;
+            if(onDone != null) onDone.run();
+        };
+        if(sideButtonLayer != null){
+            if(waitForButtons){
+                sideButtonLayer.startExitReverse(step);
+            }else{
+                sideButtonLayer.startExitForward(null);
+            }
+        }else if(waitForButtons){
+            step.run();
+        }
+        playMainContentExit(contentExitDurationSeconds, step);
+    }
+
+    /** 主页面内容组退场：正常列表复用刷新删除旧内容组的退场（line 退场 + 列表滚出删除）；首次延迟重建尚未开始时直接播 line 退场。 */
+    private static void playMainContentExit(float contentExitDurationSeconds, Runnable onDone){
+        if(contentPendingOpen){
+            contentPendingOpen = false;
+            contentAnimToken++;
+            if(lastContent != null) lastContent.clearActions();
+            playLineExitAnimation(onDone);
+        }else{
+            playContentExitAnimation(contentExitDurationSeconds, onDone);
+        }
+    }
+
+    /** 真正创建详情页节点并挂到主页面同一宿主的最上层，随后播放详情入场动画。 */
+    private static void enterDetail(TriMail mail){
+        // 打开即标记已读；列表高亮在返回主页面重建时统一刷新
         TriInbox.markRead(mail);
-        refreshReadState();
 
-        // 居中容器：空白区域不拦截点击，由后续统一的背景实例负责背景与点击拦截；
-        // 详情卡片本身接收触摸，避免点卡片时穿透到下方列表。
-        Table root = new Table();
-        root.touchable = Touchable.childrenOnly;
-        root.center();
+        float scale = detailScale();
+        float contentWidth = DETAIL_CONTENT_WIDTH_REF * scale;
+        boolean hasAttach = mail.doc != null && mail.doc.hasAttachment();
+        boolean hasReply = mail.doc != null && mail.doc.hasReply();
 
-        if(contentLayer != null && contentLayer.parent != null){
-            contentLayer.add(root);
+        Stack root = new Stack();
+        // 详情根节点置顶并吞掉非控件区域的点击，避免点击穿过控件落到背景/主页面
+        root.touchable = Touchable.enabled;
+        root.addListener(new InputListener(){
+            @Override
+            public boolean touchDown(InputEvent event, float x, float y, int pointer, KeyCode code){
+                return event.targetActor == root;
+            }
+        });
+
+        DetailFrameLayer frameLayer = new DetailFrameLayer(mail, contentWidth);
+        detailFrameLayer = frameLayer;
+        SphereGroup frameSphere = new SphereGroup(CONTENT_SPHERE_MAX_TILT_DEGREES, CONTENT_SPHERE_OFFSET_FACTOR, 0f);
+        // 外框只提供天球上下文；back/base 各自按 i 与 i*n 变形，正文容器在 DetailFrameLayer 内单独按 n 变形
+        frameSphere.setPerImageOnly(true);
+        frameSphere.setHitTransform(false);
+        frameSphere.add(frameLayer);
+        detailFrameSphere = frameSphere;
+
+        DetailButtonLayer buttonLayer = new DetailButtonLayer(mail, hasAttach, hasReply);
+        detailButtonLayer = buttonLayer;
+        SphereGroup buttonGroupSphere = new SphereGroup(BUTTON_SPHERE_MAX_TILT_DEGREES, BUTTON_SPHERE_OFFSET_FACTOR, 0f);
+        buttonGroupSphere.setPerImageOnly(true);
+        // 详情按钮各自可能有不同的天球强度倍率（如 esc 减弱），命中反算交给每个按钮自己的 backLayer 处理
+        buttonGroupSphere.setHitTransform(false);
+        buttonGroupSphere.add(buttonLayer);
+        detailButtonSphere = buttonGroupSphere;
+
+        root.add(frameSphere);
+        root.add(buttonGroupSphere);
+        if(pageHost != null){
+            // 与主页面共用页面容器；最后加入并置顶，确保详情 UI 始终绘制/命中最上层
+            pageHost.addChild(root);
+            root.toFront();
         }else{
             Core.scene.root.addChild(root);
             root.setFillParent(true);
         }
-
-        Table detailCard = new Table();
-        detailCard.touchable = Touchable.enabled;
-        detailCard.background(TriDrawIcon.whiteOutlined(Styles.grayPanel));
-        buildDetailContent(detailCard, mail, TriMailDialog::closeDetail);
-        root.add(detailCard).width(DETAIL_WIDTH);
-
         activeDetail = root;
 
-        // when=open 脚本：无 morph 动效，打开即执行
+        frameLayer.startEntrance(frameLayer::onInitialEntranceDone);
+        buttonLayer.startEntrance();
+
+        // when=open 脚本：打开即执行
         if(mail.doc != null) MailScript.run(mail.key, mail.doc.openScript);
     }
 
-    /** 立即关闭当前详情页（无动效）：移除详情容器并刷新卡片已读状态。 */
-    private static void closeDetail(){
+    /** 收取附件时在屏幕中间展示该邮件的全部附件图像：图像统一缩放为正方形，两条横线位于屏幕垂直中线，从左右两边向中间延长并夹住图像组。 */
+    static void showAttachmentReceipt(TriMail mail){
+        if(activeDetail == null || mail == null || mail.doc == null || mail.doc.attachments.isEmpty()) return;
+        if(attachmentReceiptOverlay != null && attachmentReceiptOverlay.hasParent()){
+            attachmentReceiptOverlay.remove();
+        }
+        AttachmentReceiptOverlay overlay = new AttachmentReceiptOverlay(mail);
+        attachmentReceiptOverlay = overlay;
+        overlay.setFillParent(true);
+        activeDetail.addChild(overlay);
+        overlay.toFront();
+    }
+
+    /** 仅移除详情页节点，不触碰主页面显隐。 */
+    private static void removeActiveDetail(){
+        if(detailFrameLayer != null){
+            detailFrameLayer.cancelReplyAnimations();
+            detailFrameLayer.clearActions();
+            detailFrameLayer.disposeFbos();
+        }
+        if(detailButtonLayer != null) detailButtonLayer.clearActions();
+        if(detailFrameSphere != null){
+            detailFrameSphere.disposeFbo();
+            detailFrameSphere = null;
+        }
+        if(detailButtonSphere != null){
+            detailButtonSphere.disposeFbo();
+            detailButtonSphere = null;
+        }
+        detailFrameLayer = null;
+        detailButtonLayer = null;
+        if(attachmentReceiptOverlay != null){
+            attachmentReceiptOverlay.remove();
+            attachmentReceiptOverlay = null;
+        }
         if(activeDetail != null){
             activeDetail.clearActions();
             activeDetail.remove();
             activeDetail = null;
         }
+    }
+
+    /** 仅内部刷新/清理使用的立即关闭详情；正常 UI 返回走 {@link #requestCloseDetail()} 播放退场动画。 */
+    private static void closeDetail(){
+        // 详情显示时主页面已完成退场（隐藏），或正处于主页面退场过渡中；直接关闭需恢复按钮组
+        boolean restoreButtons = detailTransition == 1 || (pageGroup != null && !pageGroup.visible);
+        cancelDetailTransition();
+        removeActiveDetail();
+        if(pageGroup != null){
+            pageGroup.clearActions();
+            pageGroup.color.a = 1f;
+            pageGroup.visible = true;
+            pageGroup.touchable = Touchable.childrenOnly;
+        }
+        if(restoreButtons && sideButtonLayer != null) sideButtonLayer.startEntrance();
         refreshReadState();
     }
 
-    /** 构建信件详情内容：标题 + 关闭按钮、发件人、分割线、正文/附件、底部“已读”按钮。 */
-    private static void buildDetailContent(Table content, TriMail mail, Runnable onExit){
+    /** 玩家触发关闭详情（esc / 已读等）：主页面立即置于详情之上并同步播放入场，详情页同时播放退场并整体渐隐。 */
+    private static void requestCloseDetail(){
+        if(activeDetail == null || detailTransition == 2) return;
+        // 若打开详情时主页面的退场尚未结束，下面的重置会覆盖旧动画，token 同时使旧回调失效。
+        detailTransition = 2;
+        final int token = ++detailTransitionToken;
+        final int[] remaining = {2};
+        Runnable step = () -> {
+            if(--remaining[0] != 0) return;
+            if(token != detailTransitionToken || detailTransition != 2 || inbox == null || !inbox.isShown()) return;
+            detailTransition = 0;
+            removeActiveDetail();
+        };
+        // 主页面入场与详情页退场同一帧启动；主页面提到详情页上方，详情页在退场过程中整体渐隐。
+        showMainAfterDetail();
+        if(activeDetail != null){
+            activeDetail.touchable = Touchable.disabled;
+            activeDetail.clearActions();
+            activeDetail.color.a = 1f;
+            float fadeDuration = 0f;
+            if(detailFrameLayer != null) fadeDuration = Math.max(fadeDuration, detailFrameLayer.mainExitDuration());
+            if(detailButtonLayer != null) fadeDuration = Math.max(fadeDuration, detailButtonLayer.exitTotalDuration());
+            if(fadeDuration > 0f){
+                activeDetail.addAction(Actions.alpha(0f, fadeDuration, Interp.linear));
+            }
+        }
+        if(detailFrameLayer != null){
+            detailFrameLayer.cancelReplyAnimations();
+            detailFrameLayer.startExit(step);
+        }else{
+            step.run();
+        }
+        if(detailButtonLayer != null) detailButtonLayer.startExitReverse(step);
+        else step.run();
+    }
+
+    /** 显示主页面并重播按钮、内容、line 的入场（从详情页关闭时与详情退场同帧调用，主页面位于详情页之上）。 */
+    private static void showMainAfterDetail(){
+        if(inbox == null || !inbox.isShown()) return;
+        if(pageGroup != null){
+            pageGroup.clearActions();
+            pageGroup.color.a = 1f;
+            pageGroup.visible = true;
+            pageGroup.touchable = Touchable.childrenOnly;
+            pageGroup.toFront();
+        }
+        if(contentLayer != null) contentLayer.visible = true;
+        if(contentSphere != null) contentSphere.visible = true;
+        contentSweepInProgress = false;
+        if(sideButtonLayer != null) sideButtonLayer.startEntrance();
+        if(lastContent != null && listTable != null){
+            populateAndPlayContentEntrance(lastContent, filteredMails(), null);
+        }else{
+            if(lineOverlay != null) lineOverlay.prepareEntrance();
+            if(line2Overlay != null) line2Overlay.prepareEntrance();
+        }
+        refreshReadState();
+    }
+
+    /** 构建信件详情正文：标题 + 发件人、分割线、正文/附件；不包含底部“已读”按钮（改由详情页左/中键触发）。 */
+    private static void buildDetailContent(Table content, TriMail mail, float width){
         content.top().left();
+        float innerWidth = Math.max(80f, width - 16f);
 
-        // 顶部：标题（左）+ 关闭按钮 ×（右）
-        Table head = new Table();
-        head.left();
-        head.add("[accent]" + mail.subject).left().growX();
-        TextButton close = new TextButton("×");
-        close.clicked(() -> {
-            if(onExit != null) onExit.run();
-        });
-        head.add(close).size(56f, 48f).pad(8);
-        content.add(head).growX().pad(12).row();
+        Label subject = new Label("[accent]" + mail.subject);
+        subject.setWrap(true);
+        subject.setAlignment(Align.topLeft);
+        content.add(subject).width(innerWidth).left().pad(6f, 8f, 6f, 8f).row();
 
-        content.add("[accent]" + mail.sender).left().growX().pad(12).row();
+        Label sender = new Label("[accent]" + mail.sender);
+        sender.setWrap(true);
+        sender.setAlignment(Align.topLeft);
+        content.add(sender).width(innerWidth).left().pad(0f, 8f, 8f, 8f).row();
 
-        // 分割线：发件人与正文之间
         Image divider = divider();
-        content.add(divider).growX().height(DIVIDER_THICKNESS).padLeft(12).padRight(12).row();
+        content.add(divider).width(innerWidth).height(DIVIDER_THICKNESS).padLeft(8f).padRight(8f).padBottom(4f).row();
 
-        // 正文：交给 MailRenderer 逐块渲染（标题/段落/列表/引用/分割线/图片/附件）
         Table body = new Table();
         body.top().left();
-        MailRenderer.render(body, mail);
+        MailRenderer.render(body, mail, innerWidth, false);
+        content.add(body).width(innerWidth).left().top().pad(4f, 8f, 8f, 8f).row();
+    }
 
-        // 用临时父表量出正文在固定宽度下的自然高度；超高时套 ScrollPane，避免撑破详情卡
-        Table probe = new Table();
-        probe.top().left();
-        probe.add(body).width(DETAIL_WIDTH - 24f);
-        probe.setWidth(DETAIL_WIDTH);
-        probe.validate();
-        float bodyHeight = Math.max(body.getPrefHeight(), Math.max(body.getHeight(), probe.getPrefHeight()));
+    /** 构建回信页正文（仿来信详情版式）：标题 + 发件人/收件人、分割线、正文；正文可留空供打字机写入。 */
+    private static void buildDetailReplyContent(Table content, TriMail mail, float width, boolean includeBody){
+        content.top().left();
+        float innerWidth = Math.max(80f, width - 16f);
 
-        float maxBody = Math.max(160f, Core.graphics.getHeight() - 340f);
-        if(bodyHeight > maxBody){
-            ScrollPane pane = new ScrollPane(body);
-            pane.setScrollingDisabled(true, false);
-            pane.setOverscroll(false, false);
-            pane.setFadeScrollBars(false);
-            content.add(pane).growX().height(maxBody).pad(8f, 12f, 2f, 12f).row();
-        }else{
-            content.add(body).left().top().growX().pad(8f, 12f, 2f, 12f).row();
+        Label subject = new Label("[accent]" + bundle("tri.mail.reply"));
+        subject.setWrap(true);
+        subject.setAlignment(Align.topLeft);
+        content.add(subject).width(innerWidth).left().pad(6f, 8f, 6f, 8f).row();
+
+        Label sender = new Label("[accent]" + bundle("tri.mail.reply.from") + bundle("tri.mail.reply.sender")
+            + "  " + bundle("tri.mail.reply.to") + mail.sender);
+        sender.setWrap(true);
+        sender.setAlignment(Align.topLeft);
+        content.add(sender).width(innerWidth).left().pad(0f, 8f, 8f, 8f).row();
+
+        Image divider = divider();
+        content.add(divider).width(innerWidth).height(DIVIDER_THICKNESS).padLeft(8f).padRight(8f).padBottom(4f).row();
+
+        if(includeBody){
+            Label full = new Label(replyTextOf(mail));
+            full.setWrap(true);
+            full.setAlignment(Align.topLeft);
+            content.add(full).width(innerWidth).left().top().pad(4f, 8f, 8f, 8f).row();
         }
+    }
 
-        // 底部“已读”按钮：按下后置灰并关闭详情
-        TextButton readBtn = new TextButton(bundle("tri.mail.back"));
-        if(TriInbox.isReadBtnClicked(mail)){
-            readBtn.setDisabled(true);
-            readBtn.getLabel().setColor(Color.gray);
+    private static String replyTextOf(TriMail mail){
+        return mail.doc != null && mail.doc.replyText != null ? mail.doc.replyText : "";
+    }
+
+    /** 回信页/原信页的“发信”行为：回信页直接发信；原信页先加速切到回信页，切换同时显示已发送并写入存档。 */
+    private static void sendReplyFromButton(TriMail mail){
+        if(detailFrameLayer == null || detailFrameLayer.isReplyBusy()) return;
+        if(!detailFrameLayer.isReplyReady() || TriInbox.isReplied(mail)) return;
+        if(!detailFrameLayer.isReplyPage()){
+            detailFrameLayer.requestSwitchToReplyForSend(() -> completeSendReply(mail));
+            return;
         }
-        readBtn.clicked(() -> {
-            TriInbox.markReadBtnClicked(mail);
-            readBtn.setDisabled(true);
-            readBtn.getLabel().setColor(Color.gray);
-            if(onExit != null) onExit.run();
-        });
-        content.add(readBtn).size(100f, 50f).pad(10);
+        completeSendReply(mail);
+    }
+
+    /** 先显示“已发送”文本，再将已回信状态写入存档并刷新主页面状态。 */
+    private static void completeSendReply(TriMail mail){
+        if(detailFrameLayer == null || !detailFrameLayer.isReplyPage()) return;
+        if(!detailFrameLayer.isReplyReady() || TriInbox.isReplied(mail)) return;
+        if(mail.doc != null){
+            MailScript.run(mail.key, mail.doc.replyScript, "send");
+        }
+        detailFrameLayer.onReplySent();
+        TriInbox.markReplied(mail);
+        refreshReadState();
     }
 
     // ===== 旧版外部调用的状态刷新接口 =====
@@ -1304,17 +1720,25 @@ public class TriMailDialog{
         "uniform float u_r11;\n" +
         "uniform float u_r20;\n" +
         "uniform float u_r21;\n" +
+        "uniform float u_r22;\n" +
+        "uniform float u_r02;\n" +
+        "uniform float u_r12;\n" +
+        "uniform float u_planeZ;\n" +
         "varying vec2 v_texCoord0;\n" +
         "void main(){\n" +
         "  vec2 p = (v_texCoord0 - 0.5) * vec2(u_sw, u_sh) - vec2(u_offX, u_offY);\n" +
         "  float k = 1.0 / u_camDist;\n" +
+        "  float z = u_planeZ;\n" +
         "  float m00 = u_r00 + p.x * u_r20 * k;\n" +
         "  float m01 = u_r01 + p.x * u_r21 * k;\n" +
         "  float m10 = u_r10 + p.y * u_r20 * k;\n" +
         "  float m11 = u_r11 + p.y * u_r21 * k;\n" +
         "  float det = m00 * m11 - m01 * m10;\n" +
-        "  vec2 q = vec2((m11 * p.x - m01 * p.y) / det,\n" +
-        "                (-m10 * p.x + m00 * p.y) / det);\n" +
+        // 平面整体位于深度 z：投影后的屏幕点先反算到该深度平面上，再解出原始 FBO 坐标
+        "  float rhsX = p.x * (1.0 - u_r22 * z * k) - z * u_r02;\n" +
+        "  float rhsY = p.y * (1.0 - u_r22 * z * k) - z * u_r12;\n" +
+        "  vec2 q = vec2((m11 * rhsX - m01 * rhsY) / det,\n" +
+        "                (-m10 * rhsX + m00 * rhsY) / det);\n" +
         "  vec2 uv = q / vec2(u_sw, u_sh) + 0.5;\n" +
         "  if(uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;\n" +
         // FBO 以独立 alpha 混合得到预乘颜色，这里直接输出并用 ONE / ONE_MINUS_SRC_ALPHA 叠回屏幕
@@ -1351,10 +1775,21 @@ public class TriMailDialog{
         private final float offsetFactor;
         /** 列表滚动速度驱动的竖直滑动最大偏移量占屏幕短边的比例；0 表示该层不参与滚动滑动（如按钮组）。 */
         private final float scrollOffsetFactor;
+        /** 仅作为天球上下文/分组：自身不再整组过 FBO/shader，由内部自动生成的额外天球层分别变形。 */
+        private boolean perImageOnly;
+        /** 是否仍由本组负责命中点的逆透视还原；详情外框交给内部正文天球组处理时关闭。 */
+        private boolean hitTransform = true;
+        /** 本组天球效果的整体强度倍率：默认基础强度 i；按钮三维块的三层共用同一个 i，只靠 Z 深度产生透视差。 */
+        private float strengthMultiplier = SPHERE_EFFECT_I;
+        /** 本天球层所在平面相对 z=0 屏幕平面的深度偏移（屏幕像素，正值更靠近相机）；用于把按钮三层拟合为同一三维块。 */
+        private float planeZ;
+        /** 为 true 时不使用 Stack 的“子级铺满本组”布局，保留调用方手工设置的子级 bounds（内容正文框/回信纸）。 */
+        private boolean preserveChildLayout;
         /** 是否启用“内容列表滚动速度驱动本层竖直滑动”的天球效果；内容组入场期间 line 层会临时关闭。 */
         private boolean scrollShiftEnabled = true;
-        private FrameBuffer fbo;
-        private int fboWidth, fboHeight;
+        /** 所有天球层顺序绘制时共用的全屏离屏缓冲，避免每个额外天球层各自占用一张全屏 FBO。 */
+        private static FrameBuffer sharedFbo;
+        private static int sharedFboWidth, sharedFboHeight;
         private float targetYaw, targetPitch;
         private float yaw, pitch;
         private float targetShiftX, targetShiftY;
@@ -1376,6 +1811,34 @@ public class TriMailDialog{
             this.offsetFactor = offsetFactor;
             this.scrollOffsetFactor = scrollOffsetFactor;
             touchable = Touchable.childrenOnly;
+        }
+
+        /** 设为仅分组/命中上下文模式：本层自身不整体过 FBO/shader，由内部生成的额外天球层分别控制强度。 */
+        void setPerImageOnly(boolean value){
+            perImageOnly = value;
+        }
+
+        void setHitTransform(boolean value){
+            hitTransform = value;
+        }
+
+        void setStrengthMultiplier(float value){
+            strengthMultiplier = Math.max(0f, value);
+        }
+
+        void setPlaneZ(float value){
+            planeZ = value;
+        }
+
+        void setPreserveChildLayout(boolean value){
+            preserveChildLayout = value;
+            invalidate();
+        }
+
+        @Override
+        public void layout(){
+            if(preserveChildLayout) return;
+            super.layout();
         }
 
         /** 开关列表滚动驱动的特殊天球滑动；关闭时立即把该分量归零，鼠标倾斜与偏移等其他天球效果不受影响。 */
@@ -1493,35 +1956,40 @@ public class TriMailDialog{
         }
 
         private boolean hasTransform(){
+            if(strengthMultiplier <= 0.00001f) return false;
             return transitionActive
                 || Math.abs(transitionOffset) > 0.00001f || Math.abs(transitionPitch) > 0.00001f
                 || Math.abs(yaw) > 0.0001f || Math.abs(pitch) > 0.0001f
                 || Math.abs(shiftX) > 0.00002f || Math.abs(shiftY) > 0.00002f
-                || Math.abs(scrollShiftY) > 0.00002f;
+                || Math.abs(scrollShiftY) > 0.00002f || Math.abs(planeZ) > 0.0001f;
         }
 
         /** 本层在屏幕水平方向的最终像素偏移（鼠标偏移，单位屏幕像素）。 */
         private float screenOffsetX(float shortSide){
-            return shiftX * shortSide;
+            return shiftX * strengthMultiplier * shortSide;
         }
 
         /** 本层在屏幕竖直方向的最终像素偏移（鼠标偏移 + 滚动滑动 + 过渡偏移；正值向上）。 */
         private float screenOffsetY(float shortSide, float screenHeight){
-            return (shiftY + scrollShiftY) * shortSide + transitionOffset * screenHeight;
+            return (shiftY * strengthMultiplier + scrollShiftY) * shortSide + transitionOffset * screenHeight;
         }
 
         private float cameraDistance(){
-            float sw = Core.graphics.getWidth(), sh = Core.graphics.getHeight();
-            return Math.max(1f, Math.min(sw, sh) * SPHERE_CAMERA_DISTANCE_FACTOR);
+            return sphereCameraDistance();
         }
 
         @Override
         public void draw(){
             validate();
+            if(perImageOnly){
+                // 仅分组/命中上下文模式：自身不整组过 FBO，内部额外天球层按各自的强度与 planeZ 深度分别绘制
+                super.draw();
+                return;
+            }
             float sw = Core.graphics.getWidth(), shH = Core.graphics.getHeight();
             Shader sh = sphereShader();
             if(sw <= 0f || shH <= 0f || sh == null || !hasTransform()){
-                // 无倾斜且无偏移（或 shader 创建失败 / 窗口不可见）时直接走原渲染路径，保持文字最清晰
+                // 无倾斜、无偏移且平面深度为 0（或 shader 创建失败 / 窗口不可见）时直接走原渲染路径，保持文字最清晰
                 super.draw();
                 return;
             }
@@ -1532,12 +2000,7 @@ public class TriMailDialog{
 
             int fw = Math.max(1, Core.graphics.getBackBufferWidth());
             int fh = Math.max(1, Core.graphics.getBackBufferHeight());
-            if(fbo == null || fboWidth != fw || fboHeight != fh){
-                disposeFbo();
-                fbo = new FrameBuffer(Pixmap.Format.rgba8888, fw, fh, false);
-                fboWidth = fw;
-                fboHeight = fh;
-            }
+            FrameBuffer fbo = sharedSphereFbo(fw, fh);
 
             // 1) 整组先画到透明 FBO（独立 alpha 累积，避免半透明元素 alpha 被平方衰减）
             Draw.flush();
@@ -1548,8 +2011,9 @@ public class TriMailDialog{
             Gl.blendFunc(Gl.srcAlpha, Gl.oneMinusSrcAlpha);
 
             // 2) 用透视 shader 把 FBO 贴回屏幕；shader 内完成逆透视采样
-            float effectivePitch = pitch + transitionPitch;
-            float cy = (float)Math.cos(yaw), sy = (float)Math.sin(yaw);
+            float effectiveYaw = yaw * strengthMultiplier;
+            float effectivePitch = (pitch + transitionPitch) * strengthMultiplier;
+            float cy = (float)Math.cos(effectiveYaw), sy = (float)Math.sin(effectiveYaw);
             float cp = (float)Math.cos(effectivePitch), sp = (float)Math.sin(effectivePitch);
             Draw.flush();
             sh.bind();
@@ -1565,6 +2029,10 @@ public class TriMailDialog{
             sh.setUniformf("u_r11", cp);
             sh.setUniformf("u_r20", -sy);
             sh.setUniformf("u_r21", cy * sp);
+            sh.setUniformf("u_r02", sy * cp);
+            sh.setUniformf("u_r12", -sp);
+            sh.setUniformf("u_r22", cy * cp);
+            sh.setUniformf("u_planeZ", planeZ);
             // FBO 是预乘 alpha：用 ONE / ONE_MINUS_SRC_ALPHA 直接叠回屏幕，避免半透明描边变暗
             Gl.blendFuncSeparate(Gl.one, Gl.oneMinusSrcAlpha, Gl.one, Gl.oneMinusSrcAlpha);
             Draw.blit(fbo, sh);
@@ -1579,55 +2047,80 @@ public class TriMailDialog{
         @Override
         public Element hit(float x, float y, boolean touchable){
             if(!visible) return null;
-            float sw = Core.graphics.getWidth(), sh = Core.graphics.getHeight();
-            if(hasTransform() && sw > 0f && sh > 0f && sphereShader() != null){
-                float shortSide = Math.min(sw, sh);
-                float offX = screenOffsetX(shortSide);
-                float offY = screenOffsetY(shortSide, sh);
-                tmp.set(x, y);
-                localToStageCoordinates(tmp);
-                // 正向映射为 project(rotated q) + offset，因此反解前先减去偏移再逆透视
-                float px = tmp.x - sw / 2f - offX;
-                float py = tmp.y - sh / 2f - offY;
-
-                float effectivePitch = pitch + transitionPitch;
-                float cy = (float)Math.cos(yaw), sy = (float)Math.sin(yaw);
-                float cp = (float)Math.cos(effectivePitch), sp = (float)Math.sin(effectivePitch);
-                float r00 = cy, r01 = sy * sp, r10 = 0f, r11 = cp, r20 = -sy, r21 = cy * sp;
-                float k = 1f / cameraDistance();
-                float m00 = r00 + px * r20 * k;
-                float m01 = r01 + px * r21 * k;
-                float m10 = r10 + py * r20 * k;
-                float m11 = r11 + py * r21 * k;
-                float det = m00 * m11 - m01 * m10;
-                if(Math.abs(det) > 0.00001f){
-                    float qx = (m11 * px - m01 * py) / det;
-                    float qy = (-m10 * px + m00 * py) / det;
-                    tmp.set(qx + sw / 2f, qy + sh / 2f);
-                    stageToLocalCoordinates(tmp);
-                    x = tmp.x;
-                    y = tmp.y;
-                }
+            if(hitTransform && inverseHitInContainer(this, x, y, tmp)){
+                x = tmp.x;
+                y = tmp.y;
             }
             return super.hit(x, y, touchable);
         }
 
-        void disposeFbo(){
-            if(fbo != null){
-                fbo.dispose();
-                fbo = null;
-            }
-            fboWidth = 0;
-            fboHeight = 0;
+        /**
+         * 把 container 局部坐标中的指针点，按本天球层当前的倾斜/偏移/深度反算回 container 的未变换局部坐标。
+         * 供 {@link #hit(float, float, boolean)} 以及拥有独立强度倍率的按钮自行处理命中。
+         */
+        boolean inverseHitInContainer(Element container, float x, float y, Vec2 out){
+            float sw = Core.graphics.getWidth(), sh = Core.graphics.getHeight();
+            if(!hasTransform() || sw <= 0f || sh <= 0f || sphereShader() == null) return false;
+            float shortSide = Math.min(sw, sh);
+            float offX = screenOffsetX(shortSide);
+            float offY = screenOffsetY(shortSide, sh);
+            out.set(x, y);
+            container.localToStageCoordinates(out);
+            arc.util.viewport.Viewport viewport = Core.scene != null ? Core.scene.getViewport() : null;
+            if(viewport != null) viewport.project(out);
+            // 正向映射为 project(rotated q) + offset，因此反解前先减去偏移再逆透视
+            float px = out.x - sw / 2f - offX;
+            float py = out.y - sh / 2f - offY;
+
+            float effectiveYaw = yaw * strengthMultiplier;
+            float effectivePitch = (pitch + transitionPitch) * strengthMultiplier;
+            float cy = (float)Math.cos(effectiveYaw), sy = (float)Math.sin(effectiveYaw);
+            float cp = (float)Math.cos(effectivePitch), sp = (float)Math.sin(effectivePitch);
+            float r00 = cy, r01 = sy * sp, r10 = 0f, r11 = cp, r20 = -sy, r21 = cy * sp;
+            float k = 1f / cameraDistance();
+            float z = planeZ;
+            float m00 = r00 + px * r20 * k;
+            float m01 = r01 + px * r21 * k;
+            float m10 = r10 + py * r20 * k;
+            float m11 = r11 + py * r21 * k;
+            float det = m00 * m11 - m01 * m10;
+            if(Math.abs(det) <= 0.00001f) return false;
+            float r22 = cy * cp;
+            float rhsX = px * (1f - r22 * z * k) - z * sy * cp;
+            float rhsY = py * (1f - r22 * z * k) + z * sp;
+            float qx = (m11 * rhsX - m01 * rhsY) / det;
+            float qy = (-m10 * rhsX + m00 * rhsY) / det;
+            out.set(qx + sw / 2f, qy + sh / 2f);
+            if(viewport != null) viewport.unproject(out);
+            container.stageToLocalCoordinates(out);
+            return true;
         }
 
-        @Override
-        public boolean remove(){
-            disposeFbo();
-            return super.remove();
+        /** 所有天球层按绘制顺序共用一张全屏离屏缓冲，尺寸随 backbuffer 变化时重建。 */
+        private static FrameBuffer sharedSphereFbo(int fw, int fh){
+            if(sharedFbo == null || sharedFboWidth != fw || sharedFboHeight != fh){
+                if(sharedFbo != null){
+                    sharedFbo.dispose();
+                    sharedFbo = null;
+                }
+                sharedFbo = new FrameBuffer(Pixmap.Format.rgba8888, fw, fh, false);
+                sharedFboWidth = fw;
+                sharedFboHeight = fh;
+            }
+            return sharedFbo;
+        }
+
+        /** 离屏缓冲为共享资源，随 shader 在模组卸载时统一释放；保留方法供旧调用点清理引用。 */
+        void disposeFbo(){
         }
 
         static void disposeShader(){
+            if(sharedFbo != null){
+                sharedFbo.dispose();
+                sharedFbo = null;
+            }
+            sharedFboWidth = 0;
+            sharedFboHeight = 0;
             if(sphereShader != null){
                 sphereShader.dispose();
                 sphereShader = null;
@@ -1657,10 +2150,14 @@ public class TriMailDialog{
 
     /** 读取并缓存某个按钮的 -back 实心掩码；用于建立贴合实心外形的按钮判定框。 */
     private static ButtonMask loadButtonMask(String name){
-        if(buttonMasks.containsKey(name)) return buttonMasks.get(name);
+        return loadButtonMask(name, "Tmail/" + name + "/" + name + "-back");
+    }
+
+    private static ButtonMask loadButtonMask(String key, String texturePath){
+        if(buttonMasks.containsKey(key)) return buttonMasks.get(key);
         ButtonMask mask = null;
         try{
-            Fi file = TriDrawIcon.uiFile("Tmail/" + name + "/" + name + "-back");
+            Fi file = TriDrawIcon.uiFile(texturePath);
             if(file != null){
                 Pixmap pixmap = new Pixmap(file);
                 try{
@@ -1679,16 +2176,47 @@ public class TriMailDialog{
         }catch(Throwable ignored){
             // 贴图读取失败时退回矩形判定，不影响界面运行
         }
-        buttonMasks.put(name, mask);
+        buttonMasks.put(key, mask);
         return mask;
+    }
+
+    /** 当前屏幕下天球透视相机到 z=0 UI 平面的距离 D（像素）。 */
+    private static float sphereCameraDistance(){
+        float sw = Core.graphics.getWidth(), sh = Core.graphics.getHeight();
+        return Math.max(1f, Math.min(sw, sh) * SPHERE_CAMERA_DISTANCE_FACTOR);
+    }
+
+    /**
+     * 已知按钮世界中心到屏幕中心的径向距离 d、以及希望投影后相对 back 产生的屏幕径向位移 L（即“底”），
+     * 用透视相似三角形反推该层所需深度（块高）h：
+     * 投影半径 r' = d * D / (D - h)，位移 L = r' - d = d*h/(D-h) ⇒ h = D*L/(d+L)。
+     */
+    private static float blockDepthForScreenBase(float baseOffset, float radialDistance){
+        if(baseOffset <= 0f || radialDistance <= 0.0001f) return 0f;
+        return sphereCameraDistance() * baseOffset / (radialDistance + baseOffset);
+    }
+
+    /**
+     * 为一张或多张需要共享同一天球强度的贴图自动生成一个独立天球层：
+     * 外层原有的分组与布局保持不变，本层只负责把这组 Image 送进天球透视引擎；
+     * 按钮三维块的三层统一使用基础强度 i，各自通过 {@link SphereGroup#setPlaneZ(float)} 提供深度。
+     */
+    private static SphereGroup createSphereLayer(float maxTiltDegrees, float offsetFactor, float scrollOffsetFactor,
+                                                  float strength, Image... images){
+        SphereGroup layer = new SphereGroup(maxTiltDegrees, offsetFactor, scrollOffsetFactor);
+        layer.setPreserveChildLayout(true);
+        layer.touchable = Touchable.disabled;
+        layer.setStrengthMultiplier(strength);
+        for(Image image : images) layer.add(image);
+        return layer;
     }
 
     /**
      * 单个侧边按钮：一个 {@link Stack} 组，依次绘制 -back（减淡背景）、-bottom（底/描边）、-ui（图标）。
      *
-     * <p>三层中心都落在“屏幕中心 → 按钮容器中心”的射线上：
-     * 设容器中心距屏幕中心为 d，则 -back 中心在 d 处，-bottom 中心在 n*d 处，
-     * -ui 中心在 (n+m)*d 处。常态、悬停（升起）、按下、接通四种状态均满足 n>1、m>0，
+     * <p>三张贴图的二维中心都重合在按钮容器中心，不再做默认屏幕偏移；设容器中心距屏幕中心为 d，
+     * 通过三维块投影后，-back 中心在 d 处，-bottom 中心在 n*d 处，-ui 中心在 (n+m)*d 处。
+     * 常态、悬停（升起）、按下、接通四种状态均满足 n&gt;1、m&gt;0，
      * 且大小顺序为 按下 &lt; 接通 &lt; 常态 &lt; 悬停。
      * 接通状态仅用于四个筛选按钮（read / notRead / wasRead / all），表示当前正在显示该类邮件；
      * esc（退出）与 re（刷新）没有接通状态。状态优先级：按下 &gt; 悬停 &gt; 接通 &gt; 常态。
@@ -1701,54 +2229,109 @@ public class TriMailDialog{
         final Image back;
         final Image bottom;
         final Image ui;
+        /** 可选的第二层图标（如接收附件时的 d-right-ui-2-back），位于 ui 之下。 */
+        final Image uiBack;
+        final Image noSignalImage;
+        /** 自动生成的额外天球层：三层共用基础强度 i，靠 planeZ 组成同一个三维块并各自做透视投影。 */
+        final SphereGroup backLayer;
+        final SphereGroup bottomLayer;
+        final SphereGroup iconLayer;
         final ButtonMask mask;
+        Runnable action;
         final Vec2 tmp = new Vec2();
         boolean hovered;
         boolean pressed;
+        /** nosignal：显示 nosignal 贴图、禁止按下，并把 bottom 描边变浅。 */
+        boolean noSignal;
+        /** 置灰但保持可点击：仅降低 bottom 描边透明度，并让按钮保持按下态，解除后自然弹起。 */
+        private boolean dimmed;
+        /** 置灰透明度混合：0=正常 bottom 透明度 1，1=置灰透明度。 */
+        private float dimBlend;
+        /** 置灰/禁用状态：禁止交互，m/n 停在启用（active）值，并整体降低透明度。 */
+        private boolean disabled;
+        /** 禁用透明度混合：0=正常整体透明度，1=禁用整体透明度。 */
+        private float disabledBlend;
         /** 接通状态：筛选按钮被选中时为 true；esc / re 恒为 false。 */
         boolean active;
         /** -back 颜色在常态灰（CARD_BG_COLOR）与接通亮灰（BUTTON_ACTIVE_BACK_COLOR）之间的平滑插值进度：0=常态，1=接通。 */
         float activeBlend;
         float n = BUTTON_REST_N;
         float m = BUTTON_REST_M;
+        /** 本按钮天球/三维块效果倍率：1 为默认强度，<1 同时减弱层内倾斜偏移与 block 深度。 */
+        float sphereEffectScale = 1f;
+        /** 为 true 时由本按钮自己按 backLayer 的强度反算命中坐标（详情页取消了外层 buttonGroupSphere 的统一命中变换）。 */
+        boolean selfHitTransform;
 
         // 入场动画：等待 → 淡入显示 → m/n 从 (0,1) 平滑弹起到目标值
         private boolean entranceActive;
         /** 0=等待开始，1=逐渐显示，2=弹起 m/n。 */
         private int entrancePhase;
         private float entranceDelay, entranceTimer;
+        /** 反向入场（退场）：先弹回 (0,1)，再淡出。 */
+        private boolean exitActive;
+        /** 0=等待开始，1=收回 m/n，2=淡出。 */
+        private int exitPhase;
+        private float exitDelay, exitTimer;
+        private float exitStartN, exitStartM, exitStartUiAlpha, exitStartAlpha;
+        /** 退场透明度是否按直线线性淡出（详情页按钮使用；主页面按钮保持原缓动）。 */
+        private boolean exitLinearFade;
         /** 显示阶段完成前禁止命中，避免点击到尚未显示的按钮。 */
         private boolean interactive = true;
         /** -ui 图标的入场透明度：与 m/n 弹起阶段使用同一条缓动曲线，但独立维护，避免运行期状态互相干扰。 */
         private float uiEntranceAlpha = 1f;
 
         SideButton(String name){
+            this(name, name, "Tmail/" + name + "/" + name + "-back",
+                "Tmail/" + name + "/" + name + "-back",
+                "Tmail/" + name + "/" + name + "-bottom",
+                "Tmail/" + name + "/" + name + "-ui", null,
+                () -> TriMailDialog.onSideButtonClicked(name));
+        }
+
+        SideButton(String name, String maskKey, String maskPath, String backPath, String bottomPath,
+                   String uiPath, String uiBackPath, Runnable action){
             this.name = name;
-            mask = loadButtonMask(name);
-            back = new Image(TriDrawIcon.tex("Tmail/" + name + "/" + name + "-back"));
-            bottom = new Image(TriDrawIcon.tex("Tmail/" + name + "/" + name + "-bottom"));
-            ui = new Image(TriDrawIcon.tex("Tmail/" + name + "/" + name + "-ui"));
+            this.action = action != null ? action : () -> {};
+            mask = loadButtonMask(maskKey, maskPath);
+            back = new Image(TriDrawIcon.tex(backPath));
+            bottom = new Image(TriDrawIcon.tex(bottomPath));
+            ui = new Image(TriDrawIcon.tex(uiPath));
+            uiBack = uiBackPath != null ? new Image(TriDrawIcon.tex(uiBackPath)) : null;
+            noSignalImage = new Image(TriDrawIcon.tex("Tmail/detals/nosignal"));
+            noSignalImage.setScaling(Scaling.fit);
+            noSignalImage.visible = false;
+            backLayer = createSphereLayer(BUTTON_SPHERE_MAX_TILT_DEGREES, BUTTON_SPHERE_OFFSET_FACTOR, 0f,
+                SPHERE_EFFECT_I, back);
+            bottomLayer = createSphereLayer(BUTTON_SPHERE_MAX_TILT_DEGREES, BUTTON_SPHERE_OFFSET_FACTOR, 0f,
+                SPHERE_EFFECT_I, bottom);
+            iconLayer = uiBack != null
+                ? createSphereLayer(BUTTON_SPHERE_MAX_TILT_DEGREES, BUTTON_SPHERE_OFFSET_FACTOR, 0f,
+                    SPHERE_EFFECT_I, uiBack, ui, noSignalImage)
+                : createSphereLayer(BUTTON_SPHERE_MAX_TILT_DEGREES, BUTTON_SPHERE_OFFSET_FACTOR, 0f,
+                    SPHERE_EFFECT_I, ui, noSignalImage);
             // -back 使用信件卡片灰底色填充，并靠透明度减淡；接通状态时平滑变亮为 6A6A6A
             applyBackColor();
-            add(back);
-            add(bottom);
-            add(ui);
+            add(backLayer);
+            add(bottomLayer);
+            add(iconLayer);
             touchable = Touchable.enabled;
 
             addListener(new InputListener(){
                 @Override
                 public void enter(InputEvent event, float x, float y, int pointer, Element fromActor){
+                    if(noSignal || disabled) return;
                     hovered = true;
                 }
 
                 @Override
                 public void exit(InputEvent event, float x, float y, int pointer, Element toActor){
+                    if(disabled) return;
                     hovered = false;
                 }
 
                 @Override
                 public boolean touchDown(InputEvent event, float x, float y, int pointer, KeyCode code){
-                    if(pointer != 0) return false;
+                    if(pointer != 0 || noSignal || disabled) return false;
                     pressed = true;
                     return true;
                 }
@@ -1760,39 +2343,203 @@ public class TriMailDialog{
                     boolean clicked = pressed && event != null && Core.scene != null
                         && Core.scene.hit(event.stageX, event.stageY, true) == SideButton.this;
                     pressed = false;
-                    if(clicked){
-                        Core.app.post(() -> TriMailDialog.onSideButtonClicked(name));
+                    if(clicked && !noSignal && !disabled){
+                        Core.app.post(action);
                     }
                 }
             });
         }
 
+        /** 更换按钮被点击时执行的行为（详情页回信页在“回信/发信”之间切换）。 */
+        void setAction(Runnable action){
+            this.action = action != null ? action : () -> {};
+        }
+
+        void setSphereEffectScale(float scale){
+            sphereEffectScale = Math.max(0f, scale);
+            float strength = SPHERE_EFFECT_I * sphereEffectScale;
+            backLayer.setStrengthMultiplier(strength);
+            bottomLayer.setStrengthMultiplier(strength);
+            iconLayer.setStrengthMultiplier(strength);
+            invalidate();
+        }
+
+        /** 设置 nosignal 状态：隐藏原图标，改为按按钮宽度等比缩放的 nosignal 贴图；bottom 描边变浅，且不可按下。 */
+        void setNoSignal(boolean value){
+            noSignal = value;
+            if(value){
+                hovered = false;
+                pressed = false;
+            }
+            if(uiBack != null) uiBack.visible = !value;
+            ui.visible = !value;
+            noSignalImage.visible = value;
+            applyBottomAlpha();
+            invalidate();
+        }
+
+        /** 启用但置灰：降低 bottom 描边透明度并保持按下态；解除后弹起并恢复 bottom 透明度 1。 */
+        void setDimmed(boolean value){
+            if(dimmed == value) return;
+            dimmed = value;
+            if(value) hovered = false;
+            invalidate();
+        }
+
+        /**
+         * 置灰/禁用状态：不可交互，m/n 平滑停在“启用状态”的数值，并整体降低透明度。
+         * 同时清除悬停/按下，避免悬停高亮或松开时误触。
+         */
+        void setDisabled(boolean value){
+            if(disabled == value) return;
+            disabled = value;
+            if(value){
+                hovered = false;
+                pressed = false;
+            }
+            invalidate();
+        }
+
+        private void applyBottomAlpha(){
+            float normal = Mathf.lerp(1f, BUTTON_PENDING_BOTTOM_ALPHA, dimBlend);
+            float alpha = noSignal ? BUTTON_NOSIGNAL_BOTTOM_ALPHA : normal;
+            bottom.setColor(1f, 1f, 1f, alpha);
+        }
+
+        /** 置灰/解除置灰时平滑过渡 bottom 透明度，配合按钮弹起一起完成。 */
+        private void updateDim(float delta){
+            float target = dimmed ? 1f : 0f;
+            if(Math.abs(dimBlend - target) < 0.0005f){
+                if(dimBlend != target){
+                    dimBlend = target;
+                    applyBottomAlpha();
+                }
+                return;
+            }
+            if(delta <= 0f) return;
+            float t = 1f - (float)Math.exp(-BUTTON_ANIM_SPEED * delta);
+            dimBlend = Mathf.lerp(dimBlend, target, t);
+            if(Math.abs(dimBlend - target) < 0.002f) dimBlend = target;
+            applyBottomAlpha();
+        }
+
+        private void updateDisabled(float delta){
+            float target = disabled ? 1f : 0f;
+            if(Math.abs(disabledBlend - target) < 0.0005f){
+                disabledBlend = target;
+                return;
+            }
+            if(delta <= 0f) return;
+            float t = 1f - (float)Math.exp(-BUTTON_ANIM_SPEED * delta);
+            disabledBlend = Mathf.lerp(disabledBlend, target, t);
+            if(Math.abs(disabledBlend - target) < 0.002f) disabledBlend = target;
+        }
+
         @Override
         public void act(float delta){
             super.act(delta);
-            if(entranceActive){
+            if(exitActive){
+                updateExit(delta);
+            }else if(entranceActive){
                 updateEntrance(delta);
             }else if(updateAnim(delta)){
                 invalidate();
             }
+            updateDim(delta);
+            updateDisabled(delta);
             updateBackColor(delta);
         }
 
         /** 开始入场：先隐藏并把 m、n 置为初始值 (0, 1)，延迟到点后淡入显示，再平滑弹起。 */
         void startEntrance(float delay){
             entranceActive = true;
+            exitActive = false;
             entrancePhase = 0;
             entranceDelay = Math.max(0f, delay);
             entranceTimer = 0f;
             interactive = false;
             hovered = false;
             pressed = false;
+            visible = true;
             n = 1f;
             m = 0f;
             color.a = 0f;
             uiEntranceAlpha = 0f;
             ui.color.a = 0f;
+            if(uiBack != null) uiBack.color.a = 0f;
             invalidate();
+        }
+
+        /** 反向执行入场：先按反向缓动把 m/n 收回 (0,1)，再淡出；delay 为整组反向时间线中的本地等待。 */
+        void startExit(float delay){
+            startExit(delay, false);
+        }
+
+        void startExit(float delay, boolean linearFade){
+            exitActive = true;
+            entranceActive = false;
+            exitPhase = 0;
+            exitDelay = Math.max(0f, delay);
+            exitTimer = 0f;
+            interactive = false;
+            hovered = false;
+            pressed = false;
+            visible = true;
+            exitLinearFade = linearFade;
+            exitStartN = n;
+            exitStartM = m;
+            exitStartUiAlpha = uiBack != null ? uiBack.color.a : ui.color.a;
+            exitStartAlpha = Mathf.clamp(color.a, 0f, 1f);
+        }
+
+        private void updateExit(float delta){
+            if(exitPhase == 0){
+                exitDelay -= delta;
+                if(exitDelay > 0f) return;
+                exitTimer = -exitDelay;
+                exitDelay = 0f;
+                exitPhase = 1;
+            }else{
+                exitTimer += delta;
+            }
+
+            if(exitPhase == 1){
+                float popDuration = Math.max(0.0001f, anim(BUTTON_ENTRANCE_POP_DURATION));
+                float u = Mathf.clamp(exitTimer / popDuration, 0f, 1f);
+                // 与入场同款“先快后慢”曲线（pow3Out 推进退出进度），不再把入场缓动倒放成先慢后快
+                float progress = Interp.pow3Out.apply(u);
+                n = Mathf.lerp(exitStartN, 1f, progress);
+                m = Mathf.lerp(exitStartM, 0f, progress);
+                uiEntranceAlpha = exitStartUiAlpha * (1f - (exitLinearFade ? u : progress));
+                ui.color.a = uiEntranceAlpha;
+                if(uiBack != null) uiBack.color.a = uiEntranceAlpha;
+                invalidate();
+                if(u >= 1f){
+                    n = 1f;
+                    m = 0f;
+                    uiEntranceAlpha = 0f;
+                    ui.color.a = 0f;
+                    if(uiBack != null) uiBack.color.a = 0f;
+                    exitPhase = 2;
+                    exitTimer = 0f;
+                    invalidate();
+                }
+            }
+
+            if(exitPhase == 2){
+                float fadeDuration = Math.max(0.0001f, anim(BUTTON_ENTRANCE_FADE_DURATION));
+                float u = Mathf.clamp(exitTimer / fadeDuration, 0f, 1f);
+                // 详情页按钮透明度按直线线性淡出；主页面按钮保持原 pow2Out 缓动。
+                float fadeT = exitLinearFade ? u : Interp.pow2Out.apply(u);
+                color.a = exitStartAlpha * (1f - fadeT);
+                if(u >= 1f){
+                    color.a = 0f;
+                    exitActive = false;
+                    exitPhase = 0;
+                    visible = false;
+                    invalidate();
+                }
+            }
         }
 
         /** 入场动画推进：淡入阶段只改变整体透明度；显示完成后 m/n 从 (0,1) 缓动到常态/接通值。 */
@@ -1823,19 +2570,21 @@ public class TriMailDialog{
                 float popDuration = Math.max(0.0001f, anim(BUTTON_ENTRANCE_POP_DURATION));
                 float t = Mathf.clamp(entranceTimer / popDuration, 0f, 1f);
                 float eased = Interp.pow3Out.apply(t);
-                float targetN = active ? BUTTON_ACTIVE_N : BUTTON_REST_N;
-                float targetM = active ? BUTTON_ACTIVE_M : BUTTON_REST_M;
+                float targetN = disabled ? BUTTON_ACTIVE_N : noSignal ? BUTTON_REST_N : active ? BUTTON_ACTIVE_N : BUTTON_REST_N;
+                float targetM = disabled ? BUTTON_ACTIVE_M : noSignal ? BUTTON_REST_M : active ? BUTTON_ACTIVE_M : BUTTON_REST_M;
                 n = Mathf.lerp(1f, targetN, eased);
                 m = Mathf.lerp(0f, targetM, eased);
                 // -ui 透明度以相同缓动曲线独立从 0 拟合到 1，不读取经常变动的 m/n。
                 uiEntranceAlpha = eased;
                 ui.color.a = uiEntranceAlpha;
+                if(uiBack != null) uiBack.color.a = uiEntranceAlpha;
                 invalidate();
                 if(t >= 1f){
                     n = targetN;
                     m = targetM;
                     uiEntranceAlpha = 1f;
                     ui.color.a = 1f;
+                    if(uiBack != null) uiBack.color.a = 1f;
                     entranceActive = false;
                     entrancePhase = 0;
                     invalidate();
@@ -1870,9 +2619,11 @@ public class TriMailDialog{
 
         /** 根据按下 / 悬停 / 接通 / 常态状态平滑更新 n、m；有变化时返回 true 触发重新布局三层贴图。 */
         private boolean updateAnim(float delta){
-            // 优先级：按下 > 悬停（升起） > 接通 > 常态
-            float targetN = pressed ? BUTTON_PRESS_N : hovered ? BUTTON_HOVER_N : active ? BUTTON_ACTIVE_N : BUTTON_REST_N;
-            float targetM = pressed ? BUTTON_PRESS_M : hovered ? BUTTON_HOVER_M : active ? BUTTON_ACTIVE_M : BUTTON_REST_M;
+            // 优先级：禁用（启用状态 m/n） > nosignal（常态） > 按下 > 置灰（保持按下态） > 悬停/接通/常态
+            float targetN = disabled ? BUTTON_ACTIVE_N : noSignal ? BUTTON_REST_N : pressed ? BUTTON_PRESS_N : dimmed ? BUTTON_PRESS_N
+                : hovered ? BUTTON_HOVER_N : active ? BUTTON_ACTIVE_N : BUTTON_REST_N;
+            float targetM = disabled ? BUTTON_ACTIVE_M : noSignal ? BUTTON_REST_M : pressed ? BUTTON_PRESS_M : dimmed ? BUTTON_PRESS_M
+                : hovered ? BUTTON_HOVER_M : active ? BUTTON_ACTIVE_M : BUTTON_REST_M;
             if(Math.abs(n - targetN) < 0.0001f && Math.abs(m - targetM) < 0.0001f){
                 boolean changed = n != targetN || m != targetM;
                 n = targetN;
@@ -1889,9 +2640,14 @@ public class TriMailDialog{
 
         @Override
         public Element hit(float x, float y, boolean touchable){
-            if(!visible || !interactive) return null;
+            if(!visible || !interactive || noSignal || disabled) return null;
             if(touchable && this.touchable != Touchable.enabled) return null;
-            return hitButton(x, y) ? this : null;
+            float hx = x, hy = y;
+            if(selfHitTransform && backLayer.inverseHitInContainer(this, x, y, tmp)){
+                hx = tmp.x;
+                hy = tmp.y;
+            }
+            return hitButton(hx, hy) ? this : null;
         }
 
         /**
@@ -1933,13 +2689,32 @@ public class TriMailDialog{
         }
 
         @Override
+        public void draw(){
+            float oldAlpha = color.a;
+            color.a = oldAlpha * Mathf.lerp(1f, BUTTON_DISABLED_ALPHA, disabledBlend);
+            super.draw();
+            color.a = oldAlpha;
+        }
+
+        @Override
         public void layout(){
             float w = getWidth(), h = getHeight();
             if(w <= 0f || h <= 0f) return;
             float cx = w / 2f, cy = h / 2f;
 
-            // -back 固定在容器中心，尺寸等于容器尺寸
+            // 额外天球层覆盖整个按钮容器，保证子贴图仍按原有局部坐标落位；层内保留手工 bounds
+            backLayer.setBounds(0f, 0f, w, h);
+            bottomLayer.setBounds(0f, 0f, w, h);
+            iconLayer.setBounds(0f, 0f, w, h);
+
+            // 三层贴图的世界坐标中心都重合在按钮容器中心，不再做任何默认二维偏移；
+            // 屏幕上的 d / n*d / (n+m)*d 层级完全由三维块投影产生。
             back.setBounds(0f, 0f, w, h);
+            bottom.setBounds(0f, 0f, w, h);
+            ui.setBounds(0f, 0f, w, h);
+            if(uiBack != null) uiBack.setBounds(0f, 0f, w, h);
+            // nosignal 贴图在按钮容器内按宽度等比缩放居中
+            noSignalImage.setBounds(0f, 0f, w, h);
 
             if(getScene() != null){
                 // 屏幕中心换算到按钮组局部坐标，得到“屏幕中心 → 容器中心”的局部射线向量
@@ -1947,15 +2722,17 @@ public class TriMailDialog{
                 stageToLocalCoordinates(tmp);
                 float rx = cx - tmp.x;
                 float ry = cy - tmp.y;
+                float d = (float)Math.sqrt(rx * rx + ry * ry);
 
-                // -bottom 中心：距离屏幕中心 n*d
-                bottom.setBounds(tmp.x + rx * n - w / 2f, tmp.y + ry * n - h / 2f, w, h);
-                // -ui 中心：距离屏幕中心 (n+m)*d
-                float uiScale = n + m;
-                ui.setBounds(tmp.x + rx * uiScale - w / 2f, tmp.y + ry * uiScale - h / 2f, w, h);
+                // 以 (n+m-1)*d 为总底边反推三维块高 H；bottom 用子底边 (n-1)*d 反推自身深度。
+                // 透视投影后自然得到 back / bottom / ui 中心距屏幕中心 d / n*d / (n+m)*d。
+                backLayer.setPlaneZ(0f);
+                bottomLayer.setPlaneZ(blockDepthForScreenBase((n - 1f) * d, d) * sphereEffectScale);
+                iconLayer.setPlaneZ(blockDepthForScreenBase((n + m - 1f) * d, d) * sphereEffectScale);
             }else{
-                bottom.setBounds(0f, 0f, w, h);
-                ui.setBounds(0f, 0f, w, h);
+                backLayer.setPlaneZ(0f);
+                bottomLayer.setPlaneZ(0f);
+                iconLayer.setPlaneZ(0f);
             }
         }
     }
@@ -1978,9 +2755,43 @@ public class TriMailDialog{
 
         /** 启动按钮组入场：按数组顺序（左列从上到下，再右列从上到下）依次错峰淡入并弹起。 */
         void startEntrance(){
+            clearActions();
             for(int i = 0; i < buttons.length; i++){
                 buttons[i].startEntrance(anim(BUTTON_ENTRANCE_STAGGER * i));
             }
+        }
+
+        /** 反向执行按钮组入场：后入场的按钮先退场，全部完成后回调。 */
+        void startExitReverse(Runnable onDone){
+            clearActions();
+            int n = buttons.length;
+            float maxDelay = BUTTON_ENTRANCE_STAGGER * Math.max(0, n - 1);
+            for(int i = 0; i < n; i++){
+                float delay = anim(maxDelay - BUTTON_ENTRANCE_STAGGER * i);
+                buttons[i].startExit(delay);
+            }
+            addAction(Actions.sequence(Actions.delay(exitTotalDuration()), Actions.run(() -> {
+                if(onDone != null) onDone.run();
+            })));
+        }
+
+        /** 按与入场相同的顺序（先左列后右列，每列从上到下）依次退场，全部完成后回调。 */
+        void startExitForward(Runnable onDone){
+            clearActions();
+            int n = buttons.length;
+            for(int i = 0; i < n; i++){
+                buttons[i].startExit(anim(BUTTON_ENTRANCE_STAGGER * i));
+            }
+            addAction(Actions.sequence(Actions.delay(exitTotalDuration()), Actions.run(() -> {
+                if(onDone != null) onDone.run();
+            })));
+        }
+
+        /** 整组反向退场总时长：最后入场的按钮先开始收回，再叠加弹回与淡出时长。 */
+        float exitTotalDuration(){
+            int n = buttons.length;
+            float maxDelay = BUTTON_ENTRANCE_STAGGER * Math.max(0, n - 1);
+            return anim(maxDelay) + anim(BUTTON_ENTRANCE_POP_DURATION) + anim(BUTTON_ENTRANCE_FADE_DURATION);
         }
 
         /** 筛选模式改变时就地更新各按钮的接通标记；不重建按钮，保留 hovered/pressed 与当前 m、n 动画。 */
@@ -2006,6 +2817,1098 @@ public class TriMailDialog{
                     // 按钮层现在位于内容/按钮大组内，按屏幕坐标换算到自身局部坐标，保持与参考排版一致
                     stageToLocalCoordinates(tmp);
                 }
+                buttons[i].setBounds(tmp.x, tmp.y, r[2] * scale, r[3] * scale);
+            }
+        }
+    }
+
+    /**
+     * 收取附件时的居中展示动画：附件图像缩放到统一正方形、从 0.5 放大到 1 且淡入，
+     * 两条横线位于屏幕垂直中线，从屏幕左右两边向中间延长，在图像组左右各留半个贴图大小的间隔夹住图像组；停留后淡出移除。
+     */
+    private static class AttachmentReceiptOverlay extends WidgetGroup{
+        final Seq<Image> images = new Seq<>();
+        float[] centers = new float[0];
+        float tileSize, imageGap;
+        float screenW, screenH;
+        float targetLeftX, targetRightX;
+        float renderScale = 0.5f;
+        float alpha = 0f;
+        float lineEase = 0f;
+        float elapsed = 0f;
+        float holdTimer = 0f;
+        float fadeTimer = 0f;
+        /** 0=入场，1=停留，2=淡出。 */
+        int phase = 0;
+
+        AttachmentReceiptOverlay(TriMail mail){
+            touchable = Touchable.disabled;
+            if(mail != null && mail.doc != null){
+                for(MailDoc.Attachment attachment : mail.doc.attachments){
+                    addAttachmentImage(attachment.imagePath);
+                }
+            }
+        }
+
+        private void addAttachmentImage(String imagePath){
+            TextureRegion region = imagePath == null || imagePath.isEmpty() ? null : MailAssets.get(imagePath);
+            // 未单独指定或指定图片加载失败时，回退为游戏自带的 ohno(error) 贴图。
+            if(region == null && Core.atlas != null) region = Core.atlas.find("error");
+            if(region == null) return;
+            Image image = new Image(region);
+            image.setScaling(Scaling.fit);
+            image.touchable = Touchable.disabled;
+            image.color.a = 0f;
+            addChild(image);
+            images.add(image);
+        }
+
+        @Override
+        public void layout(){
+            screenW = getWidth();
+            screenH = getHeight();
+            int count = images.size;
+            if(count == 0 || screenW <= 0f || screenH <= 0f) return;
+
+            float size = ATTACH_RECEIPT_IMAGE_SIZE_PX;
+            float gap = size * ATTACH_RECEIPT_IMAGE_GAP_FACTOR;
+            tileSize = Math.max(1f, size);
+            imageGap = gap;
+
+            float totalWidth = count * tileSize + Math.max(0, count - 1) * imageGap;
+            float left = screenW / 2f - totalWidth / 2f;
+            centers = new float[count];
+            for(int i = 0; i < count; i++){
+                centers[i] = left + tileSize / 2f + i * (tileSize + imageGap);
+            }
+            // 两条横线位于屏幕垂直中线，分别在图像组左右外侧半个贴图大小的位置收住。
+            targetLeftX = screenW / 2f - totalWidth / 2f - tileSize * ATTACH_RECEIPT_LINE_GAP_FACTOR;
+            targetRightX = screenW / 2f + totalWidth / 2f + tileSize * ATTACH_RECEIPT_LINE_GAP_FACTOR;
+            applyVisual();
+        }
+
+        private void applyVisual(){
+            int count = images.size;
+            if(count == 0 || tileSize <= 0f || centers.length != count) return;
+            float cy = screenH / 2f;
+            float drawSize = tileSize * renderScale;
+            for(int i = 0; i < count; i++){
+                Image image = images.get(i);
+                float cx = screenW / 2f + (centers[i] - screenW / 2f) * renderScale;
+                image.setBounds(cx - drawSize / 2f, cy - drawSize / 2f, drawSize, drawSize);
+                image.setColor(1f, 1f, 1f, alpha);
+            }
+        }
+
+        @Override
+        public void act(float delta){
+            super.act(delta);
+            if(phase == 0){
+                elapsed += delta;
+                float duration = Math.max(0.0001f, anim(ATTACH_RECEIPT_ENTER_DURATION));
+                float t = Mathf.clamp(elapsed / duration, 0f, 1f);
+                float eased = Interp.pow3Out.apply(t);
+                renderScale = Mathf.lerp(0.5f, 1f, eased);
+                alpha = Interp.pow2Out.apply(t);
+                lineEase = eased;
+                if(t >= 1f){
+                    phase = 1;
+                    holdTimer = 0f;
+                }
+            }else if(phase == 1){
+                holdTimer += delta;
+                if(holdTimer >= Math.max(0f, anim(ATTACH_RECEIPT_HOLD_DURATION))){
+                    phase = 2;
+                    fadeTimer = 0f;
+                }
+            }else{
+                fadeTimer += delta;
+                float duration = Math.max(0.0001f, anim(ATTACH_RECEIPT_FADE_DURATION));
+                float t = Mathf.clamp(fadeTimer / duration, 0f, 1f);
+                alpha = 1f - t;
+                if(t >= 1f){
+                    if(attachmentReceiptOverlay == this) attachmentReceiptOverlay = null;
+                    remove();
+                    return;
+                }
+            }
+            applyVisual();
+        }
+
+        @Override
+        public void draw(){
+            if(tileSize > 0f && alpha > 0f && screenW > 0f && screenH > 0f){
+                float ox = x, oy = y;
+                float cy = screenH * 0.5f;
+                // 展示附件时先用黑色蒙层压暗背景，再绘制横线与附件图像。
+                if(Core.atlas != null){
+                    TextureRegion white = Core.atlas.find("white");
+                    if(white != null){
+                        Draw.color(0f, 0f, 0f, alpha * ATTACH_RECEIPT_DIM_ALPHA);
+                        Draw.rect(white, ox + screenW * 0.5f, oy + screenH * 0.5f, screenW, screenH);
+                    }
+                }
+                float leftEndX = Mathf.lerp(0f, targetLeftX, lineEase);
+                float rightEndX = Mathf.lerp(screenW, targetRightX, lineEase);
+                Draw.color(1f, 1f, 1f, alpha * ATTACH_RECEIPT_LINE_ALPHA);
+                Lines.stroke(ATTACH_RECEIPT_LINE_THICKNESS);
+                // 两条横线都在屏幕垂直中线上，分别从屏幕左右两边向中间延长，停在图像组左右半贴图距离处。
+                Lines.line(ox, oy + cy, ox + leftEndX, oy + cy);
+                Lines.line(ox + screenW, oy + cy, ox + rightEndX, oy + cy);
+                Draw.color();
+            }
+            super.draw();
+        }
+    }
+
+    /** 详情页主框层：main-back 底 + main-base 框 + 框内可滚动的信件正文；回信时切换为回信页并管理原文/回信缩略图。 */
+    private static class DetailFrameLayer extends WidgetGroup{
+        private static final int REPLY_IDLE = 0;
+        private static final int REPLY_TO_REPLY_EXIT = 1;
+        private static final int REPLY_TO_REPLY_ENTER = 2;
+        private static final int REPLY_TYPING = 3;
+        private static final int REPLY_TO_ORIGINAL_EXIT = 4;
+        private static final int REPLY_TO_ORIGINAL_ENTER = 5;
+        private static final int THUMB_ORIGINAL = 0;
+        private static final int THUMB_REPLY = 1;
+
+        final TriMail mail;
+        final float contentWidth;
+        final Image back;
+        final Image base;
+        /** 自动生成的额外天球层：back=i，base 与正文共用同一个三维块深度 H 与基础强度 i。 */
+        final SphereGroup backLayer;
+        final SphereGroup baseLayer;
+        final ScrollPane contentPane;
+        final Table contentTable;
+        /** 正文/回信内容的天球容器：强度跟随 main base 的 n，与 base 保持一致。 */
+        final SphereGroup contentSphere;
+        /** 缩略图卡片及其天球层：回信页显示原文缩略图，原信页（已有回信时）显示回信缩略图，形成双向互换。 */
+        final DetailThumbnail originalThumbnail;
+        final DetailThumbnail replyThumbnail;
+        final DetailThumbnail[] thumbnails;
+        final SphereGroup thumbSphere;
+        final Vec2 tmp = new Vec2();
+        float mainX, mainY, mainW, mainH;
+        float contentX, contentY, contentW, contentH;
+        float baseScale = 1f;
+        /** 主框 base/正文相对于 back 的升降参数 n：入场从 1 平滑抬升到标准值，退场收回 1；用于生成三维块深度 H。 */
+        private float baseParallaxN = 1f;
+        /** 退场开始时记录的 n，用于播放“当前 n → 1”的镜像收回。 */
+        private float exitStartParallaxN = BUTTON_REST_N;
+        float backReveal, baseReveal, contentReveal;
+        boolean entranceActive;
+        float entranceTimer;
+        boolean exitActive;
+        float exitTimer;
+        /** 切换原文/回信页时保持 main-back 透明度不变（仅 base/正文执行退进场）。 */
+        boolean entranceKeepBack;
+        boolean exitKeepBack;
+        /** 本次入场/退场的局部时间倍率（0→1 页面切换时 >1 用于加速）。 */
+        float entranceSpeedScale = 1f;
+        float exitSpeedScale = 1f;
+        Runnable entranceDone;
+        Runnable exitDone;
+
+        // ===== 回信页状态与原文缩略图动画状态 =====
+        private int replyState = REPLY_IDLE;
+        private int replyToken = 0;
+        private boolean replyPage;
+        private boolean replyReady;
+        /** 整体位移进度：0=来信详情位置，1=下移 50、esc 再左移 200；只要有缩略图就保持 1。 */
+        private float replyOffset;
+        private boolean replyOffsetActive;
+        private float replyOffsetFrom, replyOffsetTo, replyOffsetElapsed, replyOffsetDuration;
+        private boolean thumbClickable;
+        private final boolean[] thumbVisible = new boolean[2];
+        private final float[] thumbProgress = new float[2];
+        private final float[] thumbAlpha = new float[2];
+        private boolean thumbSlideActive;
+        private boolean thumbSlideReverse;
+        private int thumbSlideTarget = THUMB_ORIGINAL;
+        private float thumbSlideFromTime;
+        private float thumbSlideTimer, thumbSlideDuration;
+        private Runnable thumbSlideDone;
+
+        DetailFrameLayer(TriMail mail, float contentWidth){
+            this.mail = mail;
+            this.contentWidth = contentWidth;
+            replyReady = TriInbox.isReplied(mail);
+            touchable = Touchable.childrenOnly;
+            back = new Image(TriDrawIcon.tex("Tmail/detals/main/d-main-back"));
+            base = new Image(TriDrawIcon.tex("Tmail/detals/main/d-main-base"));
+            back.touchable = Touchable.disabled;
+            base.touchable = Touchable.disabled;
+            back.setColor(CARD_BG_COLOR.r, CARD_BG_COLOR.g, CARD_BG_COLOR.b, 0f);
+            base.setColor(1f, 1f, 1f, 0f);
+            backLayer = createSphereLayer(CONTENT_SPHERE_MAX_TILT_DEGREES, CONTENT_SPHERE_OFFSET_FACTOR, 0f,
+                SPHERE_EFFECT_I, back);
+            baseLayer = createSphereLayer(CONTENT_SPHERE_MAX_TILT_DEGREES, CONTENT_SPHERE_OFFSET_FACTOR, 0f,
+                SPHERE_EFFECT_I, base);
+
+            contentTable = new Table();
+            contentTable.top().left();
+            buildDetailContent(contentTable, mail, contentWidth);
+            contentTable.color.a = 0f;
+            contentPane = new ScrollPane(contentTable);
+            contentPane.setScrollingDisabled(true, false);
+            contentPane.setOverscroll(false, false);
+            contentPane.setFadeScrollBars(false);
+            hideScrollBars(contentPane);
+            contentPane.color.a = 0f;
+            contentPane.touchable = Touchable.enabled;
+
+            // 正文文本/附件与回信内容不再跟随外框的统一 shader，而是放入独立天球组并随 main base 共用三维块深度 H
+            contentSphere = new SphereGroup(CONTENT_SPHERE_MAX_TILT_DEGREES, CONTENT_SPHERE_OFFSET_FACTOR, 0f);
+            contentSphere.setPreserveChildLayout(true);
+            contentSphere.add(contentPane);
+
+            originalThumbnail = new DetailThumbnail(mail.subject, mail.sender, mail.summary());
+            originalThumbnail.clicked(() -> {
+                if(thumbClickable && replyPage && replyState == REPLY_IDLE) requestReturnToOriginal();
+            });
+            String replySummary = mail.doc != null ? mail.doc.replySummary() : "";
+            replyThumbnail = new DetailThumbnail(bundle("tri.mail.reply"), bundle("tri.mail.reply.sender"), replySummary);
+            replyThumbnail.clicked(() -> {
+                if(thumbClickable && !replyPage && replyState == REPLY_IDLE) requestSwitchToReply();
+            });
+            thumbnails = new DetailThumbnail[]{originalThumbnail, replyThumbnail};
+            thumbSphere = new SphereGroup(CONTENT_SPHERE_MAX_TILT_DEGREES, CONTENT_SPHERE_OFFSET_FACTOR, 0f);
+            thumbSphere.setPreserveChildLayout(true);
+            thumbSphere.add(originalThumbnail);
+            thumbSphere.add(replyThumbnail);
+            thumbSphere.setStrengthMultiplier(SPHERE_EFFECT_I);
+            thumbSphere.visible = false;
+
+            // 缩略图位于详情页所有图层最下方（画面上方但仍被主框遮挡在底层）。
+            addChild(thumbSphere);
+            addChild(backLayer);
+            addChild(baseLayer);
+            addChild(contentSphere);
+            backLayer.setStrengthMultiplier(SPHERE_EFFECT_I);
+            baseLayer.setStrengthMultiplier(SPHERE_EFFECT_I);
+            contentSphere.setStrengthMultiplier(SPHERE_EFFECT_I);
+            applyThumbVisual();
+        }
+
+        void disposeFbos(){
+            if(backLayer != null) backLayer.disposeFbo();
+            if(baseLayer != null) baseLayer.disposeFbo();
+            if(contentSphere != null) contentSphere.disposeFbo();
+            if(thumbSphere != null) thumbSphere.disposeFbo();
+        }
+
+        boolean isReplyPage(){
+            return replyPage;
+        }
+
+        boolean isReplyReady(){
+            return replyReady;
+        }
+
+        /** 是否正处于回信/原文页切换的退场或入场动画中（打字机阶段不算，仍允许 esc/关闭）。 */
+        boolean isReplyBusy(){
+            return replyState == REPLY_TO_REPLY_EXIT || replyState == REPLY_TO_REPLY_ENTER
+                || replyState == REPLY_TO_ORIGINAL_EXIT || replyState == REPLY_TO_ORIGINAL_ENTER;
+        }
+
+        /** 详情页被关闭/清理时终止所有回信转场、打字机与缩略图动画。 */
+        void cancelReplyAnimations(){
+            replyToken++;
+            replyState = REPLY_IDLE;
+            replyOffsetActive = false;
+            thumbSlideActive = false;
+            thumbSlideDone = null;
+            thumbClickable = false;
+            for(int i = 0; i < thumbnails.length; i++){
+                thumbVisible[i] = false;
+                thumbProgress[i] = 0f;
+                thumbAlpha[i] = 0f;
+            }
+            entranceDone = null;
+            exitDone = null;
+            if(contentTable != null) contentTable.clearActions();
+            applyThumbVisual();
+        }
+
+        /** 入场：先出现 main-back，再让 main-base 弹起并淡入正文。 */
+        void startEntrance(){
+            startEntrance(null);
+        }
+
+        void startEntrance(Runnable onDone){
+            startEntrance(onDone, 1f, false);
+        }
+
+        void startEntrance(Runnable onDone, float speedScale){
+            startEntrance(onDone, speedScale, false);
+        }
+
+        void startEntrance(Runnable onDone, float speedScale, boolean keepBack){
+            clearActions();
+            entranceSpeedScale = Math.max(0.0001f, speedScale);
+            entranceKeepBack = keepBack;
+            entranceActive = true;
+            exitActive = false;
+            exitDone = null;
+            entranceDone = onDone;
+            entranceTimer = 0f;
+            backReveal = keepBack ? 1f : 0f;
+            baseReveal = 0f;
+            contentReveal = 0f;
+            baseScale = DETAIL_BASE_START_SCALE;
+            baseParallaxN = 1f;
+            applyReveal();
+            invalidate();
+        }
+
+        /** 反向执行入场：正文淡出、base 缩回并淡出，最后 back 淡出。 */
+        void startExit(Runnable onDone){
+            startExit(onDone, 1f, false);
+        }
+
+        void startExit(Runnable onDone, float speedScale){
+            startExit(onDone, speedScale, false);
+        }
+
+        void startExit(Runnable onDone, float speedScale, boolean keepBack){
+            clearActions();
+            exitSpeedScale = Math.max(0.0001f, speedScale);
+            exitKeepBack = keepBack;
+            entranceActive = false;
+            entranceDone = null;
+            exitActive = true;
+            exitTimer = 0f;
+            exitDone = onDone;
+            backReveal = 1f;
+            baseReveal = 1f;
+            contentReveal = 1f;
+            baseScale = 1f;
+            exitStartParallaxN = baseParallaxN;
+            applyReveal();
+            invalidate();
+        }
+
+        private float mainExitDuration(){
+            return mainExitDuration(1f);
+        }
+
+        private float mainExitDuration(float speedScale){
+            float s = Math.max(0.0001f, speedScale);
+            return Math.max(0.0001f, (anim(DETAIL_BASE_POP_DURATION) + anim(DETAIL_BACK_FADE_DURATION)) / s);
+        }
+
+        private void animateReplyOffset(float target, float duration){
+            if(!replyOffsetActive && Math.abs(replyOffset - target) < 0.00001f) return;
+            replyOffsetFrom = replyOffset;
+            replyOffsetTo = target;
+            replyOffsetElapsed = 0f;
+            replyOffsetDuration = Math.max(0.0001f, duration);
+            replyOffsetActive = true;
+        }
+
+        /** 只要有缩略图出现，就把内容组下移、esc 左移，空出缩略图位置。 */
+        private void ensureReplyOffsetShown(){
+            if(replyOffsetActive && replyOffsetTo >= 1f) return;
+            if(!replyOffsetActive && replyOffset >= 1f) return;
+            animateReplyOffset(1f, anim(DETAIL_REPLY_THUMB_ANIM_DURATION));
+        }
+
+        private void updateReplyOffset(float delta){
+            if(!replyOffsetActive) return;
+            replyOffsetElapsed += delta;
+            float t = Mathf.clamp(replyOffsetElapsed / replyOffsetDuration, 0f, 1f);
+            replyOffset = Mathf.lerp(replyOffsetFrom, replyOffsetTo, Interp.pow2Out.apply(t));
+            if(detailButtonLayer != null) detailButtonLayer.setReplyOffset(replyOffset);
+            if(t >= 1f){
+                replyOffset = replyOffsetTo;
+                replyOffsetActive = false;
+            }
+            invalidate();
+        }
+
+        private void applyThumbVisual(){
+            if(thumbnails == null) return;
+            boolean anyVisible = false;
+            int active = replyPage ? THUMB_ORIGINAL : THUMB_REPLY;
+            for(int i = 0; i < thumbnails.length; i++){
+                DetailThumbnail card = thumbnails[i];
+                if(card == null) continue;
+                card.visible = thumbVisible[i];
+                card.touchable = thumbVisible[i] && thumbClickable && i == active ? Touchable.enabled : Touchable.disabled;
+                card.color.a = thumbAlpha[i];
+                anyVisible |= thumbVisible[i];
+            }
+            if(thumbSphere != null){
+                thumbSphere.visible = anyVisible;
+            }
+        }
+
+        private void resetThumb(int index){
+            thumbVisible[index] = false;
+            thumbProgress[index] = 0f;
+            thumbAlpha[index] = 0f;
+        }
+
+        /** 除缩略图已完整滑出、当前页空闲且回信已就绪外，缩略图不可点击。 */
+        private void maybeEnableThumbClick(){
+            if(replyState != REPLY_IDLE || !replyReady || thumbSlideActive) return;
+            int active = replyPage ? THUMB_ORIGINAL : THUMB_REPLY;
+            if(!thumbVisible[active]) return;
+            if(!thumbClickable){
+                thumbClickable = true;
+                applyThumbVisual();
+            }
+        }
+
+        /** pow2Out 的反函数：用于从当前滑出进度精确倒放，避免中途切换时跳变。 */
+        private static float inversePow2Out(float p){
+            p = Mathf.clamp(p, 0f, 1f);
+            return 1f - (float)Math.sqrt(Math.max(0f, 1f - p));
+        }
+
+        /** 指定缩略图滑出（正向）或滑回（倒放）；reverse 从当前进度镜像收紧，不产生跳变。 */
+        private void startThumbSlide(int target, boolean reverse, Runnable onDone){
+            startThumbSlide(target, reverse, onDone, 1f);
+        }
+
+        private void startThumbSlide(int target, boolean reverse, Runnable onDone, float speedScale){
+            thumbSlideTarget = target;
+            thumbVisible[target] = true;
+            float baseDuration = Math.max(0.0001f, anim(DETAIL_REPLY_THUMB_ANIM_DURATION) / Math.max(0.0001f, speedScale));
+            if(!reverse){
+                thumbProgress[target] = 0f;
+                thumbAlpha[target] = 0f;
+                thumbSlideFromTime = 0f;
+                thumbSlideDuration = baseDuration;
+            }else{
+                float p = Mathf.clamp(thumbProgress[target], 0f, 1f);
+                thumbAlpha[target] = p;
+                thumbSlideFromTime = inversePow2Out(p);
+                thumbSlideDuration = Math.max(0.0001f, baseDuration * Math.max(thumbSlideFromTime, 0.0001f));
+            }
+            thumbSlideReverse = reverse;
+            thumbSlideTimer = 0f;
+            thumbSlideActive = true;
+            thumbSlideDone = onDone;
+            if(!reverse) ensureReplyOffsetShown();
+            applyThumbVisual();
+            invalidate();
+        }
+
+        private void updateThumbSlide(float delta){
+            if(!thumbSlideActive) return;
+            thumbSlideTimer += delta;
+            float lin = Mathf.clamp(thumbSlideTimer / thumbSlideDuration, 0f, 1f);
+            float forwardTime = thumbSlideReverse ? thumbSlideFromTime * (1f - lin) : lin;
+            float eased = Interp.pow2Out.apply(forwardTime);
+            thumbProgress[thumbSlideTarget] = eased;
+            thumbAlpha[thumbSlideTarget] = eased;
+            if(lin >= 1f){
+                thumbSlideActive = false;
+                thumbProgress[thumbSlideTarget] = thumbSlideReverse ? 0f : 1f;
+                thumbAlpha[thumbSlideTarget] = thumbProgress[thumbSlideTarget];
+                Runnable cb = thumbSlideDone;
+                thumbSlideDone = null;
+                if(thumbSlideReverse){
+                    thumbVisible[thumbSlideTarget] = false;
+                    thumbClickable = false;
+                }
+                applyThumbVisual();
+                invalidate();
+                if(!thumbSlideReverse) maybeEnableThumbClick();
+                if(cb != null) cb.run();
+            }else{
+                applyThumbVisual();
+                invalidate();
+            }
+        }
+
+        private void showOriginalContent(){
+            contentTable.clearActions();
+            contentTable.clearChildren();
+            contentTable.top().left();
+            buildDetailContent(contentTable, mail, contentWidth);
+            contentTable.color.a = contentReveal;
+            contentTable.invalidateHierarchy();
+            contentPane.setScrollYForce(0f);
+        }
+
+        private void showReplyContent(boolean includeBody){
+            contentTable.clearActions();
+            contentTable.clearChildren();
+            contentTable.top().left();
+            buildDetailReplyContent(contentTable, mail, contentWidth, includeBody);
+            contentTable.color.a = contentReveal;
+            contentTable.invalidateHierarchy();
+            contentPane.setScrollYForce(0f);
+        }
+
+        /** 触发回信：首次回信时 Main 退场（不删除 main-back）并同步下移/esc 左移，随后原文缩略图滑出、Main 入场并打字机写入；已有回信时与点击回信缩略图一致，直接互换到已完成回信页。 */
+        void triggerReplyTransition(){
+            if(mail.doc == null || !mail.doc.hasReply()) return;
+            if(replyState != REPLY_IDLE || replyPage) return;
+            if(replyReady){
+                requestSwitchToReply();
+                return;
+            }
+            // 触发回信后回信按钮进入“启用但置灰”状态，打字完成后再解除并弹起。
+            if(detailButtonLayer != null) detailButtonLayer.setReplyPending(true);
+            final int token = ++replyToken;
+            replyState = REPLY_TO_REPLY_EXIT;
+            thumbClickable = false;
+            applyThumbVisual();
+            animateReplyOffset(1f, mainExitDuration());
+            // 占位邮件原文缩略图在按下回信键时立即开始生成并播放滑出入场，与 Main 退场并行。
+            startThumbSlide(THUMB_ORIGINAL, false, null);
+            startExit(() -> {
+                if(token != replyToken || replyState != REPLY_TO_REPLY_EXIT) return;
+                showReplyContent(false);
+                replyPage = true;
+                thumbClickable = false;
+                resetThumb(THUMB_REPLY);
+                replyState = REPLY_TO_REPLY_ENTER;
+                startEntrance(() -> {
+                    if(token != replyToken || replyState != REPLY_TO_REPLY_ENTER) return;
+                    startReplyTyping(token);
+                }, 1f, true);
+                applyThumbVisual();
+            }, 1f, true);
+        }
+
+        /** 原信页点击回信缩略图（或已有回信时点回信键）：回信缩略图倒放滑回，Main 退场后进入已完成回信页，同时原文缩略图滑出。 */
+        private void requestSwitchToReply(){
+            requestSwitchToReply(null, false);
+        }
+
+        /** 在原信页触发发信：切到回信页的过程中调用回调（用于同时显示“已发送”并写入存档）。 */
+        void requestSwitchToReplyForSend(Runnable onArrivedAtReplyPage){
+            requestSwitchToReply(onArrivedAtReplyPage, true);
+        }
+
+        private void requestSwitchToReply(Runnable onArrivedAtReplyPage, boolean sentOnArrival){
+            if(replyState != REPLY_IDLE || replyPage || !replyReady) return;
+            final int token = ++replyToken;
+            replyState = REPLY_TO_REPLY_EXIT;
+            thumbClickable = false;
+            applyThumbVisual();
+            animateReplyOffset(1f, mainExitDuration());
+            final int[] remaining = {1};
+            Runnable step = () -> {
+                if(--remaining[0] != 0) return;
+                if(token != replyToken || replyState != REPLY_TO_REPLY_EXIT) return;
+                thumbClickable = false;
+                resetThumb(THUMB_REPLY);
+                replyPage = true;
+                replyState = REPLY_TO_REPLY_ENTER;
+                if(sentOnArrival){
+                    if(onArrivedAtReplyPage != null) onArrivedAtReplyPage.run();
+                }else{
+                    showReplyContent(true);
+                }
+                applyThumbVisual();
+                startEntrance(() -> {
+                    if(token != replyToken || replyState != REPLY_TO_REPLY_ENTER) return;
+                    replyState = REPLY_IDLE;
+                    if(detailButtonLayer != null) detailButtonLayer.setRightSendMode();
+                    maybeEnableThumbClick();
+                }, DETAIL_REPLY_SWITCH_SPEED, true);
+                // 目标回信页上方滑出原文缩略图，与 Main 入场同步
+                startThumbSlide(THUMB_ORIGINAL, false, null, DETAIL_REPLY_SWITCH_SPEED);
+            };
+            if(thumbVisible[THUMB_REPLY]){
+                remaining[0]++;
+                startThumbSlide(THUMB_REPLY, true, step, DETAIL_REPLY_SWITCH_SPEED);
+            }
+            startExit(step, DETAIL_REPLY_SWITCH_SPEED, true);
+        }
+
+        /** 详情页首次入场结束后：若该信已有回信，在原信页上方滑出回信缩略图，供点击互换到回信页。 */
+        void onInitialEntranceDone(){
+            if(replyState != REPLY_IDLE || replyPage || !replyReady) return;
+            if(!thumbVisible[THUMB_REPLY]){
+                startThumbSlide(THUMB_REPLY, false, null);
+            }
+        }
+
+        private void startReplyTyping(int token){
+            if(token != replyToken || replyState != REPLY_TO_REPLY_ENTER) return;
+            replyState = REPLY_TYPING;
+            String text = replyTextOf(mail);
+            if(text.isEmpty()){
+                finishReplyTyping(token);
+                return;
+            }
+            final float innerWidth = Math.max(80f, contentWidth - 16f);
+            Label[] typedRef = {null};
+            float speed = mail.doc != null && mail.doc.replySpeed > 0 ? mail.doc.replySpeed : 60f;
+            Label typed = TriDrawIcon.typewriter(contentTable, text, speed, Align.topLeft, () -> {
+                if(token != replyToken || replyState != REPLY_TYPING) return;
+                contentTable.row();
+                contentTable.add(typedRef[0]).width(innerWidth).left().top().pad(4f, 8f, 8f, 8f).row();
+                contentTable.invalidateHierarchy();
+            }, () -> finishReplyTyping(token));
+            typedRef[0] = typed;
+        }
+
+        private void finishReplyTyping(int token){
+            if(token != replyToken || replyState != REPLY_TYPING) return;
+            replyReady = true;
+            replyState = REPLY_IDLE;
+            if(detailButtonLayer != null){
+                detailButtonLayer.setReplyPending(false);
+                detailButtonLayer.setRightSendMode();
+            }
+            maybeEnableThumbClick();
+        }
+
+        /** 点击原文缩略图：原文缩略图按滑出动画倒放滑回并淡出，Main 退场/入场切回原信页；随后原信页上方滑出回信缩略图，完成互换。 */
+        private void requestReturnToOriginal(){
+            if(replyState != REPLY_IDLE || !replyPage || !thumbClickable || !replyReady) return;
+            final int token = ++replyToken;
+            replyState = REPLY_TO_ORIGINAL_EXIT;
+            thumbClickable = false;
+            applyThumbVisual();
+            // 原信页仍有回信缩略图，整体下移/esc 外移保持不动。
+            final int[] remaining = {2};
+            Runnable step = () -> {
+                if(--remaining[0] != 0) return;
+                if(token != replyToken || replyState != REPLY_TO_ORIGINAL_EXIT) return;
+                replyPage = false;
+                thumbClickable = false;
+                resetThumb(THUMB_ORIGINAL);
+                applyThumbVisual();
+                showOriginalContent();
+                if(detailButtonLayer != null){
+                    detailButtonLayer.setReplyPending(false);
+                    detailButtonLayer.setRightReplyMode();
+                }
+                replyState = REPLY_TO_ORIGINAL_ENTER;
+                startEntrance(() -> {
+                    if(token != replyToken || replyState != REPLY_TO_ORIGINAL_ENTER) return;
+                    replyState = REPLY_IDLE;
+                    maybeEnableThumbClick();
+                }, DETAIL_REPLY_SWITCH_SPEED, true);
+                // 原信页上方滑出回信缩略图，与 Main 入场同步
+                startThumbSlide(THUMB_REPLY, false, null, DETAIL_REPLY_SWITCH_SPEED);
+            };
+            startExit(step, DETAIL_REPLY_SWITCH_SPEED, true);
+            startThumbSlide(THUMB_ORIGINAL, true, step, DETAIL_REPLY_SWITCH_SPEED);
+        }
+
+        /** 回信页发信后的短暂反馈：先显示“已发送”，随后恢复完整回信内容。 */
+        void onReplySent(){
+            if(!replyPage) return;
+            replyReady = true;
+            final int token = replyToken;
+            contentTable.clearActions();
+            contentTable.clearChildren();
+            contentTable.top().left();
+            float innerWidth = Math.max(80f, contentWidth - 16f);
+            float padTop = Math.max(80f, contentH * 0.32f);
+            contentTable.add("[accent]" + bundle("tri.mail.sent")).width(innerWidth).padTop(padTop);
+            contentTable.invalidateHierarchy();
+            contentPane.setScrollYForce(0f);
+            Time.runTask(anim(DETAIL_REPLY_SENT_DURATION) * 60f, () -> {
+                if(token != replyToken || !replyPage || replyState != REPLY_IDLE) return;
+                if(detailFrameLayer != DetailFrameLayer.this) return;
+                showReplyContent(true);
+            });
+        }
+
+        private void applyReveal(){
+            back.setColor(CARD_BG_COLOR.r, CARD_BG_COLOR.g, CARD_BG_COLOR.b, BUTTON_BACK_ALPHA * backReveal);
+            base.setColor(1f, 1f, 1f, baseReveal);
+            contentTable.color.a = contentReveal;
+            contentPane.color.a = contentReveal;
+            // 自动生成的天球层：back 位于 z=0，base 与正文共用同一个三维块深度 H = D*(n-1)/n * 拔高倍数；
+            // 三层统一使用基础强度 i，鼠标在屏幕正中心时由 planeZ 的透视投影抬起 base 与正文。
+            backLayer.setStrengthMultiplier(SPHERE_EFFECT_I);
+            baseLayer.setStrengthMultiplier(SPHERE_EFFECT_I);
+            contentSphere.setStrengthMultiplier(SPHERE_EFFECT_I);
+            float mainBlockHeight = 0f;
+            if(baseParallaxN > 1.00001f){
+                mainBlockHeight = sphereCameraDistance() * (baseParallaxN - 1f) / baseParallaxN
+                    * DETAIL_MAIN_BLOCK_HEIGHT_GAIN;
+            }
+            baseLayer.setPlaneZ(mainBlockHeight);
+            contentSphere.setPlaneZ(mainBlockHeight);
+        }
+
+        private void updateExit(float delta){
+            exitTimer += delta;
+            float speed = Math.max(0.0001f, exitSpeedScale);
+            float popDuration = Math.max(0.0001f, anim(DETAIL_BASE_POP_DURATION) / speed);
+            float contentDuration = Math.max(0.0001f, anim(DETAIL_CONTENT_FADE_DURATION) / speed);
+            float backFade = Math.max(0.0001f, anim(DETAIL_BACK_FADE_DURATION) / speed);
+
+            float p = Mathf.clamp(exitTimer / popDuration, 0f, 1f);
+            // 几何收回仍使用先快后慢的三维块缓动；透明度改为直线线性渐隐。
+            float eased = Interp.pow3Out.apply(p);
+            baseScale = 1f;
+            baseParallaxN = Mathf.lerp(exitStartParallaxN, 1f, eased);
+            baseReveal = 1f - p;
+            contentReveal = 1f - Mathf.clamp(exitTimer / contentDuration, 0f, 1f);
+
+            float backT = Mathf.clamp((exitTimer - popDuration) / backFade, 0f, 1f);
+            backReveal = exitKeepBack ? 1f : 1f - backT;
+            applyReveal();
+            invalidate();
+
+            if(exitTimer >= popDuration + backFade){
+                exitActive = false;
+                backReveal = exitKeepBack ? 1f : 0f;
+                baseReveal = 0f;
+                contentReveal = 0f;
+                baseScale = DETAIL_BASE_START_SCALE;
+                baseParallaxN = 1f;
+                applyReveal();
+                Runnable callback = exitDone;
+                exitDone = null;
+                if(callback != null) callback.run();
+            }
+        }
+
+        @Override
+        public void act(float delta){
+            super.act(delta);
+            updateReplyOffset(delta);
+            updateThumbSlide(delta);
+            if(exitActive){
+                updateExit(delta);
+                return;
+            }
+            if(!entranceActive) return;
+            float speed = Math.max(0.0001f, entranceSpeedScale);
+            entranceTimer += delta;
+            float backFadeDuration = Math.max(0.0001f, anim(DETAIL_BACK_FADE_DURATION) / speed);
+            float baseDelay = anim(DETAIL_BASE_DELAY) / speed;
+            float basePopDuration = Math.max(0.0001f, anim(DETAIL_BASE_POP_DURATION) / speed);
+            float contentFadeDuration = Math.max(0.0001f, anim(DETAIL_CONTENT_FADE_DURATION) / speed);
+            float backT = Mathf.clamp(entranceTimer / backFadeDuration, 0f, 1f);
+            backReveal = entranceKeepBack ? 1f : Interp.pow2Out.apply(backT);
+            if(entranceKeepBack) backT = 1f;
+
+            float baseTime = entranceTimer - baseDelay;
+            float baseT = Mathf.clamp(baseTime / basePopDuration, 0f, 1f);
+            float baseEased = Interp.pow3Out.apply(baseT);
+            baseScale = Mathf.lerp(DETAIL_BASE_START_SCALE, 1f, baseEased);
+            baseParallaxN = Mathf.lerp(1f, BUTTON_REST_N, baseEased);
+            baseReveal = Mathf.clamp(baseT * 3f, 0f, 1f);
+
+            float contentTime = baseTime - basePopDuration * 0.35f;
+            float contentT = Mathf.clamp(contentTime / contentFadeDuration, 0f, 1f);
+            contentReveal = Interp.pow2Out.apply(contentT);
+            applyReveal();
+            invalidate();
+            if(backT >= 1f && baseT >= 1f && contentT >= 1f){
+                entranceActive = false;
+                backReveal = 1f;
+                baseReveal = 1f;
+                contentReveal = 1f;
+                baseScale = 1f;
+                baseParallaxN = BUTTON_REST_N;
+                applyReveal();
+                Runnable callback = entranceDone;
+                entranceDone = null;
+                if(callback != null) callback.run();
+            }
+        }
+
+        @Override
+        public void layout(){
+            float sw = Core.graphics.getWidth(), sh = Core.graphics.getHeight();
+            if(sw <= 0f || sh <= 0f) return;
+            float scale = Math.min(sw / DETAIL_REF_WIDTH, sh / DETAIL_REF_HEIGHT);
+            float offX = (sw - DETAIL_REF_WIDTH * scale) / 2f;
+            float offY = (sh - DETAIL_REF_HEIGHT * scale) / 2f;
+            boolean mapped = getScene() != null;
+            float downRef = DETAIL_PAGE_DOWN_OFFSET_REF + replyOffset * DETAIL_REPLY_DOWN_OFFSET_REF;
+            backLayer.setBounds(0f, 0f, getWidth(), getHeight());
+            baseLayer.setBounds(0f, 0f, getWidth(), getHeight());
+            contentSphere.setBounds(0f, 0f, getWidth(), getHeight());
+            thumbSphere.setBounds(0f, 0f, getWidth(), getHeight());
+
+            tmp.set(offX + DETAIL_MAIN_RECT[0] * scale,
+                offY + (DETAIL_REF_HEIGHT - (DETAIL_MAIN_RECT[1] + downRef) - DETAIL_MAIN_RECT[3]) * scale);
+            if(mapped) stageToLocalCoordinates(tmp);
+            mainX = tmp.x;
+            mainY = tmp.y;
+            mainW = DETAIL_MAIN_RECT[2] * scale;
+            mainH = DETAIL_MAIN_RECT[3] * scale;
+            back.setBounds(mainX, mainY, mainW, mainH);
+
+            // 主框组内不再做 base/正文的默认二维径向偏移：二者中心与 back 重合在同一主框中心，
+            // 抬升后的位置与大小差完全由三维块深度 H 的透视投影产生。
+            tmp.set(offX + (DETAIL_MAIN_RECT[0] + DETAIL_MAIN_RECT[2] / 2f) * scale,
+                offY + (DETAIL_REF_HEIGHT - (DETAIL_MAIN_RECT[1] + downRef + DETAIL_MAIN_RECT[3] / 2f)) * scale);
+            if(mapped) stageToLocalCoordinates(tmp);
+            float centerX = tmp.x, centerY = tmp.y;
+
+            float cx = centerX, cy = centerY;
+            float bw = mainW * baseScale, bh = mainH * baseScale;
+            base.setBounds(cx - bw / 2f, cy - bh / 2f, bw, bh);
+
+            tmp.set(offX + (DETAIL_MAIN_RECT[0] + DETAIL_CONTENT_OFFSET_X) * scale,
+                offY + (DETAIL_REF_HEIGHT - (DETAIL_MAIN_RECT[1] + downRef + DETAIL_CONTENT_OFFSET_Y + DETAIL_CONTENT_HEIGHT_REF)) * scale);
+            if(mapped) stageToLocalCoordinates(tmp);
+            // 正文与 base 处于同一个三维块平面，世界坐标保持原主框内排版，投影后自然一起抬起
+            contentX = tmp.x;
+            contentY = tmp.y;
+            contentW = DETAIL_CONTENT_WIDTH_REF * scale;
+            contentH = DETAIL_CONTENT_HEIGHT_REF * scale;
+            contentPane.setBounds(contentX, contentY, contentW, contentH);
+
+            // 原信/回信缩略图同一尺寸与位置：高度与主页面信件缩略卡一致、宽度为它的 2/3；
+            // 起点位于 main 内上边沿附近，终点位于 main 上方固定间距处（水平居中）。
+            float thumbW = DETAIL_REPLY_THUMB_WIDTH;
+            float thumbH = DETAIL_REPLY_THUMB_HEIGHT;
+            float centerXThumb = mainX + mainW / 2f;
+            float mainTop = mainY + mainH;
+            float startCenterY = mainTop - DETAIL_REPLY_THUMB_START_INSET_REF * scale - thumbH / 2f;
+            float targetCenterY = mainTop + DETAIL_REPLY_THUMB_GAP_REF * scale + thumbH / 2f;
+            for(int i = 0; i < thumbnails.length; i++){
+                float thumbCenterY = Mathf.lerp(startCenterY, targetCenterY, thumbProgress[i]);
+                thumbnails[i].setBounds(centerXThumb - thumbW / 2f, thumbCenterY - thumbH / 2f, thumbW, thumbH);
+            }
+        }
+
+        /** 详情页缩略卡片：沿用收件箱卡片样式（标题、发件人、分割线、摘要）；原文/回信缩略图共用布局，仅内容不同。 */
+        private static class DetailThumbnail extends Table{
+            final Cell<?> subjectCell;
+            final Cell<?> senderCell;
+            final Cell<?> summaryCell;
+
+            DetailThumbnail(String subjectText, String senderText, String summaryText){
+                setTransform(true);
+                setOrigin(Align.center);
+                top().left();
+                background(cardBackground());
+                setColor(1f, 1f, 1f, 0f);
+                touchable = Touchable.disabled;
+
+                Label subject = new Label("[accent]" + (subjectText == null ? "" : subjectText));
+                subject.setEllipsis(true);
+                subject.setAlignment(Align.topLeft);
+                subjectCell = add(subject).top().left().width(1f).height(24f).padLeft(20f).padRight(20f).padTop(12f);
+                subjectCell.row();
+
+                Label sender = new Label("[accent]" + (senderText == null ? "" : senderText));
+                sender.setEllipsis(true);
+                sender.setAlignment(Align.topLeft);
+                senderCell = add(sender).top().left().width(1f).height(26f).padLeft(20f).padRight(20f);
+                senderCell.row();
+
+                add(divider()).growX().height(DIVIDER_THICKNESS).padLeft(20f).padRight(20f).row();
+
+                Label summary = new Label(summaryText == null ? "" : summaryText);
+                summary.setEllipsis(true);
+                summary.setAlignment(Align.topLeft);
+                summaryCell = add(summary).top().left().width(1f).height(40f).padLeft(20f).padRight(20f).padBottom(12f);
+            }
+
+            @Override
+            protected void sizeChanged(){
+                super.sizeChanged();
+                float innerW = Math.max(0f, getWidth() - 40f);
+                if(subjectCell != null){
+                    subjectCell.width(innerW);
+                    senderCell.width(innerW);
+                    summaryCell.width(innerW);
+                }
+            }
+        }
+    }
+
+    /** 详情页四个按键：esc + 下左/中/右；状态由信件是否具备接收附件/回信能力决定。 */
+    private static class DetailButtonLayer extends WidgetGroup{
+        final TriMail mail;
+        final SideButton esc, left, middle, right;
+        /** 当前信件实际可点击的“领取附件”按钮（无附件时为 null）；领取成功后进入置灰/禁用状态。 */
+        final SideButton receiveButton;
+        final SideButton[] buttons = new SideButton[4];
+        final float[][] rects = {DETAIL_ESC_RECT, DETAIL_LEFT_RECT, DETAIL_MIDDLE_RECT, DETAIL_RIGHT_RECT};
+        final Vec2 tmp = new Vec2();
+        /** 当前整体处于缩略图布局的进度：0=常规位置，1=下移 50、esc 再左移 200。 */
+        float replyOffset;
+
+        DetailButtonLayer(TriMail mail, boolean hasAttach, boolean hasReply){
+            this.mail = mail;
+            touchable = Touchable.childrenOnly;
+            Runnable readAction = guarded(() -> {
+                TriInbox.markRead(mail);
+                TriInbox.markReadBtnClicked(mail);
+                requestCloseDetail();
+            });
+            Runnable receiveAction = guarded(() -> {
+                if(!TriInbox.attachmentCollected(mail)){
+                    if(TriInbox.collectAttachment(mail)){
+                        refreshReadState();
+                        showAttachmentReceipt(mail);
+                        disableReceiveButton();
+                    }
+                }
+            });
+            Runnable replyAction = guarded(this::triggerReply);
+
+            esc = detailButton("esc", "esc", "d-esc-back", "d-esc-bottom", "d-esc-ui", null,
+                TriMailDialog::requestCloseDetail, false);
+            esc.setSphereEffectScale(DETAIL_ESC_SPHERE_EFFECT_SCALE);
+
+            if(!hasAttach && !hasReply){
+                left = detailButton("left", "left", "d-left-back", "d-left", "d-left-ui", null,
+                    readAction, true);
+                middle = detailButton("middle", "middle", "d-middle-back", "d-middle-bottom", "d-middle-ui-1", null,
+                    readAction, false);
+                right = detailButton("right", "right", "d-right-back", "d-right-bottom", "d-right-ui-1", null,
+                    replyAction, true);
+            }else if(hasAttach && !hasReply){
+                left = detailButton("left", "left", "d-left-back", "d-left", "d-left-ui", null,
+                    readAction, false);
+                middle = detailButton("middle", "middle", "d-middle-back", "d-middle-bottom", "d-middle-ui-1", null,
+                    receiveAction, true);
+                right = detailButton("right", "right", "d-right-back", "d-right-bottom", "d-right-ui-2-base",
+                    "d-right-ui-2-back", receiveAction, false);
+            }else if(!hasAttach){
+                left = detailButton("left", "left", "d-left-back", "d-left", "d-left-ui", null,
+                    readAction, false);
+                middle = detailButton("middle", "middle", "d-middle-back", "d-middle-bottom", "d-middle-ui-1", null,
+                    replyAction, true);
+                right = detailButton("right", "right", "d-right-back", "d-right-bottom", "d-right-ui-1", null,
+                    replyAction, false);
+            }else{
+                // 三个行为都有：左键已读、中键接收附件、右键回信
+                left = detailButton("left", "left", "d-left-back", "d-left", "d-left-ui", null,
+                    readAction, false);
+                middle = detailButton("middle", "middle", "d-middle-back", "d-middle-bottom", "d-middle-ui-2", null,
+                    receiveAction, false);
+                right = detailButton("right", "right", "d-right-back", "d-right-bottom", "d-right-ui-1", null,
+                    replyAction, false);
+            }
+
+            buttons[0] = esc;
+            buttons[1] = left;
+            buttons[2] = middle;
+            buttons[3] = right;
+            // 仅有附件时领取入口在右键（中键为 nosignal），附件+回信同时存在时入口在中键。
+            receiveButton = hasAttach ? (hasReply ? middle : right) : null;
+            if(receiveButton != null && TriInbox.attachmentCollected(mail)){
+                receiveButton.setDisabled(true);
+            }
+            for(SideButton button : buttons){
+                // 外层 buttonGroupSphere 已关闭统一命中反算，每个详情按钮按各自强度自行反算
+                button.selfHitTransform = true;
+                addChild(button);
+            }
+        }
+
+        private Runnable guarded(Runnable action){
+            return () -> {
+                if(detailFrameLayer != null && detailFrameLayer.isReplyBusy()) return;
+                action.run();
+            };
+        }
+
+        private void triggerReply(){
+            if(detailFrameLayer == null) return;
+            if(detailFrameLayer.isReplyReady() && !TriInbox.isReplied(mail)){
+                sendReplyFromButton(mail);
+                return;
+            }
+            detailFrameLayer.triggerReplyTransition();
+        }
+
+        /** 领取附件成功后把对应按钮置为“置灰/禁用状态”：不可再点击，m/n 停在启用状态值，整体透明度降低。 */
+        void disableReceiveButton(){
+            if(receiveButton != null) receiveButton.setDisabled(true);
+        }
+
+        /** 回信打字期间右键置灰但保持启用；打完字解除置灰并弹起，bottom 透明度恢复 1。 */
+        void setReplyPending(boolean pending){
+            right.setDimmed(pending);
+        }
+
+        /** 回到来信详情页后，右键恢复“回信”行为（已有回信时再次点击直接进入已完成回信页）。 */
+        void setRightReplyMode(){
+            right.setAction(guarded(this::triggerReply));
+        }
+
+        /** 回信内容播放完成后，右键由“回信”改为“发信”。 */
+        void setRightSendMode(){
+            right.setAction(guarded(() -> sendReplyFromButton(mail)));
+        }
+
+        void setReplyOffset(float value){
+            if(Math.abs(replyOffset - value) < 0.00001f) return;
+            replyOffset = value;
+            invalidate();
+        }
+
+        private static SideButton detailButton(String key, String folder, String backFile, String bottomFile,
+                                               String uiFile, String uiBackFile, Runnable action, boolean noSignal){
+            String root = "Tmail/detals/" + folder + "/";
+            SideButton button = new SideButton("detail-" + key, "detail/" + key, root + backFile,
+                root + backFile, root + bottomFile, root + uiFile,
+                uiBackFile != null ? root + uiBackFile : null, action);
+            button.setNoSignal(noSignal);
+            return button;
+        }
+
+        void startEntrance(){
+            clearActions();
+            esc.startEntrance(anim(0.16f));
+            left.startEntrance(anim(0.22f));
+            middle.startEntrance(anim(0.28f));
+            right.startEntrance(anim(0.22f));
+        }
+
+        /** 反向执行详情按钮入场：按原入场时间线的反向错峰退场。 */
+        void startExitReverse(Runnable onDone){
+            clearActions();
+            float[] delays = {0.16f, 0.22f, 0.28f, 0.22f};
+            float maxDelay = 0f, minDelay = Float.MAX_VALUE;
+            for(float d : delays){
+                maxDelay = Math.max(maxDelay, d);
+                minDelay = Math.min(minDelay, d);
+            }
+            SideButton[] ordered = {esc, left, middle, right};
+            float total = 0f;
+            for(int i = 0; i < ordered.length; i++){
+                float delay = anim(maxDelay - delays[i]);
+                ordered[i].startExit(delay, true);
+                total = Math.max(total, delay + anim(BUTTON_ENTRANCE_POP_DURATION) + anim(BUTTON_ENTRANCE_FADE_DURATION));
+            }
+            addAction(Actions.sequence(Actions.delay(total), Actions.run(() -> {
+                if(onDone != null) onDone.run();
+            })));
+        }
+
+        /** 详情按钮反向退场总时长，用于同步详情页整体渐隐。 */
+        float exitTotalDuration(){
+            float[] delays = {0.16f, 0.22f, 0.28f, 0.22f};
+            float maxDelay = 0f, minDelay = Float.MAX_VALUE;
+            for(float d : delays){
+                maxDelay = Math.max(maxDelay, d);
+                minDelay = Math.min(minDelay, d);
+            }
+            return anim(maxDelay - minDelay) + anim(BUTTON_ENTRANCE_POP_DURATION) + anim(BUTTON_ENTRANCE_FADE_DURATION);
+        }
+
+        @Override
+        public void layout(){
+            float sw = Core.graphics.getWidth(), sh = Core.graphics.getHeight();
+            if(sw <= 0f || sh <= 0f) return;
+            float scale = Math.min(sw / DETAIL_REF_WIDTH, sh / DETAIL_REF_HEIGHT);
+            float offX = (sw - DETAIL_REF_WIDTH * scale) / 2f;
+            float offY = (sh - DETAIL_REF_HEIGHT * scale) / 2f;
+            boolean mapped = getScene() != null;
+            float downRef = DETAIL_PAGE_DOWN_OFFSET_REF + replyOffset * DETAIL_REPLY_DOWN_OFFSET_REF;
+            float escLeftRef = replyOffset * DETAIL_REPLY_ESC_LEFT_OFFSET_REF;
+            for(int i = 0; i < buttons.length; i++){
+                float[] r = rects[i];
+                float xRef = r[0] - (i == 0 ? escLeftRef : 0f);
+                tmp.set(offX + xRef * scale, offY + (DETAIL_REF_HEIGHT - (r[1] + downRef) - r[3]) * scale);
+                if(mapped) stageToLocalCoordinates(tmp);
                 buttons[i].setBounds(tmp.x, tmp.y, r[2] * scale, r[3] * scale);
             }
         }

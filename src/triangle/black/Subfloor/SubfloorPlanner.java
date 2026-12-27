@@ -21,6 +21,7 @@ public final class SubfloorPlanner{
 
     public static void reset(){
         SubfloorRenderer.clearPlaceHint();
+        SubfloorInput.resetMatrix();
     }
 
     public static void update(){
@@ -37,6 +38,9 @@ public final class SubfloorPlanner{
     private static void handleRetrofitClick(){
         if(Core.scene == null || Core.scene.hasDialog() || Core.scene.hasKeyboard()) return;
         if(Vars.control.input.isBreaking() || !Vars.control.input.selectedBlock()) return;
+        // SubfloorInput 已将底层方块接管为矩形拖拽放置（单击即 1×1 矩形），
+        // 补铺统一在松手提交时处理，避免按下鼠标就提前发起任务。
+        if(Vars.control.input instanceof SubfloorInput) return;
         Block selected = Vars.control.input.block;
         if(!SubfloorRules.isUnderlay(selected)) return;
         if(!Core.input.keyTap(Binding.select)) return;

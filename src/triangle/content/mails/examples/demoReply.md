@@ -28,7 +28,7 @@ subject: 回信功能演示
 
 ## 附件
 
-```attach title="示例附件：重建投影仪"
+```attach title="示例附件：重建投影仪" image="attachments/demo.png"
 // 正式信件应在这里写 collect()，并在 MailMain 注册 collect 的具体逻辑
 toast("示例：附件已收取")
 ```

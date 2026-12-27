@@ -106,6 +106,8 @@ public class triangle extends Mod{
         TriSettingsDataButton.init();
         // 战役地图内“收到新邮件”提示（解锁时弹黑框 3 秒）
         TriInbox.hookNewMailToast();
+        // 已回信状态随存档写入/恢复（自定义存档块）
+        TriInbox.initReplyPersistence();
         Events.on(DisposeEvent.class, e -> {
             TriDrawIcon.dispose();
             TriBlurBackground.dispose();

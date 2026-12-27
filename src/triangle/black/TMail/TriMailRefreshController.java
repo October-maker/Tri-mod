@@ -52,6 +52,19 @@ final class TriMailRefreshController{
         resultToken++;
     }
 
+    /**
+     * 退出页面时打断刷新：卸载刷新点阵与结果提示，并清掉过渡/挂起状态与延时任务，
+     * 避免退出动画期间旧的刷新回调重建内容、覆盖退场或残留结果文字。
+     */
+    static void cancelForExit(){
+        removeLoading();
+        removeStatus();
+        transitionActive = false;
+        pendingUpdate = false;
+        pendingFailure = false;
+        resultToken++;
+    }
+
     static void removeLoading(){
         resultToken++;
         if(loadingDots != null){
@@ -84,7 +97,9 @@ final class TriMailRefreshController{
         TmailRefreshDotsOverlay dots = loadingDots;
         if(dots != null){
             dots.showRefreshResult(success);
-            Time.runTask(30f, () -> {
+            // 结果文字出现后仍保留点阵；若网络返回很快，也要等点阵/文字从左到右显示完整再移除。
+            float holdFrames = Math.max(30f, dots.revealRemainingSeconds() * 60f);
+            Time.runTask(holdFrames, () -> {
                 if(token != resultToken || loadingDots != dots) return;
 
                 // 点阵保留到新列表与 line 们开始入场前的最后一刻再移除。
@@ -186,7 +201,7 @@ final class TriMailRefreshController{
         }
 
         if(!TriMailDialog.storyScope && TriMailDialog.inbox != null
-                && TriMailDialog.inbox.isShown()){
+                && TriMailDialog.inbox.isShown() && !TriMailDialog.exitAnimating){
             showRefreshResult(false, TriMailDialog.activeDetail == null);
         }
     }

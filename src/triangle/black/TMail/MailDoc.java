@@ -64,10 +64,26 @@ public class MailDoc{
     /** 回信打字机速度（字符/秒）；&lt;=0 使用默认值。 */
     public float replySpeed = -1f;
 
+    /** 附件项：标题、收取脚本与用于收件展示的图片（imagePath 为空表示未指定，显示游戏 ohno 图）。 */
+    public static class Attachment{
+        public final String title;
+        public final String script;
+        public final String imagePath;
+
+        Attachment(String title, String script, String imagePath){
+            this.title = title == null ? "" : title;
+            this.script = script == null ? "" : script;
+            this.imagePath = imagePath == null ? "" : imagePath;
+        }
+    }
+
     /** 附件标题（null 表示无附件）。 */
     public String attachTitle;
     /** 附件收取脚本（null/空表示走默认 collect 动作）。 */
     public String attachScript;
+
+    /** 全部附件项（按 md 中 attach 块出现顺序；可多组）。 */
+    public final Seq<Attachment> attachments = new Seq<>();
 
     /** when=open 脚本：详情 morph 到位后执行一次。 */
     public String openScript;
@@ -84,7 +100,7 @@ public class MailDoc{
     }
 
     public boolean hasAttachment(){
-        return attachTitle != null;
+        return !attachments.isEmpty();
     }
 
     public Block add(Block b){
@@ -139,8 +155,15 @@ public class MailDoc{
     }
 
     public Block attach(String title){
+        return attach(title, "", "");
+    }
+
+    /** 追加一组附件；多组按出现顺序保存在 {@link #attachments}，同时追加对应的正文附件行块。 */
+    public Block attach(String title, String script, String imagePath){
+        Attachment attachment = new Attachment(title, script, imagePath);
+        attachments.add(attachment);
         Block b = new Block(BlockType.ATTACH);
-        b.text = title == null ? "" : title;
+        b.text = attachment.title;
         return add(b);
     }
 
@@ -152,6 +175,11 @@ public class MailDoc{
             if(!text.isEmpty()) return shorten(text);
         }
         return "";
+    }
+
+    /** 回信摘要：去掉 markdown 与 arc 标记并压成单行（用于回信缩略卡）。 */
+    public String replySummary(){
+        return replyText == null ? "" : shorten(clean(replyText));
     }
 
     /** 纯文本来源（供远端资讯缓存写回）。 */

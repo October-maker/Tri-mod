@@ -17,8 +17,9 @@ import mindustry.ui.dialogs.SettingsMenuDialog.SettingsTable;
 import mindustry.ui.dialogs.SettingsMenuDialog.SettingsTable.Setting;
 
 /**
- * 三角模组的设置逻辑集中入口：仅在游戏设置界面新增“三角”分类页
+ * 三角模组的设置逻辑集中入口：在游戏设置界面新增“三角”分类页
  * （含“启动时显示欢迎界面”开关，与 TriWelcome 共用 STARTUP_DIALOG_KEY，状态保持同步）。
+ * 调试模式开关（“启用Tri调试模式”）追加在原版「开发者选项」设置页中。
  * TriTerm 的热键不用本页配置，而是原生 KeyBind，出现在「设置 → 控制」里 TriTerm 分组下。
  * 启动欢迎弹窗（入场动画 + 欢迎内容）由 TriWelcome 负责，与此处解耦。
  */
@@ -124,9 +125,6 @@ public class TriSetting{
                         tmailAnimMultiplierForStep(value)));
                 t.checkPref(TMAIL_PAUSE_KEY, true);
 
-                // 调试模式：只在启动时读取；修改后必须重启，避免运行中内容注册表变化
-                t.checkPref(TriDebugMode.KEY, false, value -> showDebugRestartDialog());
-
                 // 堆叠工厂配置面板布局：默认 / 全部竖直 / 全部横向
                 t.pref(new Setting(STACK_LAYOUT_KEY){
                     @Override
@@ -149,6 +147,9 @@ public class TriSetting{
                     }
                 });
             });
+
+            // 调试模式：归入原版「开发者选项」页；只在启动时读取，修改后必须重启，避免运行中内容注册表变化
+            Vars.ui.settings.dev.checkPref(TriDebugMode.KEY, false, value -> showDebugRestartDialog());
         });
     }
 }

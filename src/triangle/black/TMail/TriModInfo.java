@@ -31,6 +31,7 @@ public final class TriModInfo{
     private static final int MAX_LETTERS = 64;
 
     private static volatile boolean refreshing;
+    private static volatile int refreshGeneration;
     private static boolean forcedRefresh;
     private static long lastRefresh;
     private static boolean cacheLoaded;
@@ -44,6 +45,17 @@ public final class TriModInfo{
 
     public static boolean isRefreshing(){
         return refreshing;
+    }
+
+    /**
+     * 打断当前刷新：让已经发出的 manifest / 信件回调全部失效，且不把半成品或旧结果写回页面与缓存。
+     * 下一次打开资讯页时会按缓存过期规则重新发起刷新。
+     */
+    public static void cancelRefresh(){
+        refreshGeneration++;
+        refreshing = false;
+        forcedRefresh = false;
+        refreshProgress = 0f;
     }
 
     /** 当前刷新下载进度（0~1），供刷新点阵进度条读取。 */
@@ -73,26 +85,31 @@ public final class TriModInfo{
         refreshing = true;
         forcedRefresh = force;
         refreshProgress = 0f;
+        final int generation = ++refreshGeneration;
         TriMailDialog.onModInfoRefreshStarted(force);
 
         Http.get(RAW_BASE + "manifest.json", response -> {
+            if(generation != refreshGeneration) return;
             try{
                 Jval manifest = Jval.read(response.getResultAsString());
-                Core.app.post(() -> fetchLetters(manifest));
+                Core.app.post(() -> {
+                    if(generation == refreshGeneration) fetchLetters(manifest, generation);
+                });
             }catch(Throwable t){
                 Log.err("Failed to parse Tmail mod info manifest.", t);
-                finish(false);
+                finish(false, generation);
             }
         }, error -> {
             Log.err("Failed to fetch Tmail mod info manifest.", error);
-            finish(false);
+            finish(false, generation);
         });
     }
 
-    private static void fetchLetters(Jval manifest){
+    private static void fetchLetters(Jval manifest, int generation){
+        if(generation != refreshGeneration) return;
         if(manifest == null || !manifest.has("schema") || !"1".equals(manifest.getString("schema"))
             || !manifest.has("letters") || !manifest.get("letters").isArray()){
-            finish(false);
+            finish(false, generation);
             return;
         }
 
@@ -101,12 +118,12 @@ public final class TriModInfo{
         Jval.JsonArray letters = manifest.get("letters").asArray();
         if(letters.size > MAX_LETTERS){
             Log.warn("Tmail mod info manifest has too many letters (@).", letters.size);
-            finish(false);
+            finish(false, generation);
             return;
         }
         if(letters.size == 0){
             refreshProgress = 1f;
-            apply(new Seq<>());
+            apply(new Seq<>(), generation);
             return;
         }
 
@@ -118,13 +135,13 @@ public final class TriModInfo{
             String path = entry == null ? null : entry.getString("path", null);
             if(id == null || id.isEmpty() || path == null || !validPath(path)){
                 Log.warn("Invalid Tmail mod info letter entry at index @.", i);
-                finish(false);
+                finish(false, generation);
                 return;
             }
             String safe = safeId(id);
             if(!seen.add(safe)){
                 Log.warn("Duplicate Tmail mod info letter id '@'.", id);
-                finish(false);
+                finish(false, generation);
                 return;
             }
         }
@@ -140,28 +157,29 @@ public final class TriModInfo{
             String path = entry.getString("path");
             String key = "modinfo-" + safeId(id);
 
-            fetchLetter(path, key, 0, mail -> {
+            fetchLetter(path, key, 0, generation, mail -> {
                 result[index] = mail;
-                done(remaining, failed, result);
+                done(remaining, failed, result, generation);
             }, () -> {
                 // 任意一封失败则整次刷新失败，避免部分替换导致资讯缺失。
                 Log.warn("Tmail mod info letter '@' could not be loaded.", id);
                 failed[0] = true;
-                done(remaining, failed, result);
+                done(remaining, failed, result, generation);
             });
         }
     }
 
-    private static void done(int[] remaining, boolean[] failed, TriMail[] result){
+    private static void done(int[] remaining, boolean[] failed, TriMail[] result, int generation){
+        if(generation != refreshGeneration) return;
         int done = --remaining[0];
         int total = result.length;
         int completed = total - Math.max(0, done);
         refreshProgress = 0.10f + 0.90f * (total <= 0 ? 1f : completed / (float)total);
         if(done > 0) return;
         if(failed[0]){
-            finish(false);
+            finish(false, generation);
         }else{
-            apply(compact(result));
+            apply(compact(result), generation);
         }
     }
 
@@ -178,15 +196,20 @@ public final class TriModInfo{
             && !path.contains("://") && !path.contains("\\");
     }
 
-    private static void fetchLetter(String path, String key, int localeIndex, arc.func.Cons<TriMail> ok, Runnable fail){
+    private static void fetchLetter(String path, String key, int localeIndex, int generation,
+                                    arc.func.Cons<TriMail> ok, Runnable fail){
+        if(generation != refreshGeneration) return;
         String[] locales = localeCandidates();
         if(localeIndex >= locales.length){
-            Core.app.post(fail);
+            Core.app.post(() -> {
+                if(generation == refreshGeneration) fail.run();
+            });
             return;
         }
 
         String url = RAW_BASE + path + "/" + locales[localeIndex] + ".json";
         Http.get(url, response -> {
+            if(generation != refreshGeneration) return;
             try{
                 Jval json = Jval.read(response.getResultAsString());
                 String sender = json.getString("sender", "TMail");
@@ -196,11 +219,13 @@ public final class TriModInfo{
 
                 MailDoc doc = MailDoc.plain(key, sender, subject, body);
                 TriMail mail = new TriMail(key, doc, TriInbox.always(), false);
-                Core.app.post(() -> ok.get(mail));
+                Core.app.post(() -> {
+                    if(generation == refreshGeneration) ok.get(mail);
+                });
             }catch(Throwable t){
-                fetchLetter(path, key, localeIndex + 1, ok, fail);
+                fetchLetter(path, key, localeIndex + 1, generation, ok, fail);
             }
-        }, error -> fetchLetter(path, key, localeIndex + 1, ok, fail));
+        }, error -> fetchLetter(path, key, localeIndex + 1, generation, ok, fail));
     }
 
     private static String[] localeCandidates(){
@@ -229,7 +254,8 @@ public final class TriModInfo{
         return out.isEmpty() ? "letter" : out;
     }
 
-    private static void apply(Seq<TriMail> mails){
+    private static void apply(Seq<TriMail> mails, int generation){
+        if(generation != refreshGeneration) return;
         TriInbox.replaceInfoMails(mails);
         lastRefresh = Time.millis();
         refreshing = false;
@@ -240,8 +266,9 @@ public final class TriModInfo{
         TriMailDialog.onModInfoUpdated();
     }
 
-    private static void finish(boolean success){
+    private static void finish(boolean success, int generation){
         Core.app.post(() -> {
+            if(generation != refreshGeneration) return;
             lastRefresh = Time.millis();
             refreshing = false;
             boolean wasForced = forcedRefresh;

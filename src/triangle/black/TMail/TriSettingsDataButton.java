@@ -88,6 +88,7 @@ public class TriSettingsDataButton{
                     Core.settings.remove(TriInbox.NOTIFIED_PREFIX + m.key);
                     Core.settings.remove(TriInbox.FORCED_PREFIX + m.key);
                 }
+                TriInbox.clearRepliedState();
                 Core.settings.forceSave();
                 Vars.ui.showInfoFade(bundle("tri.settings.resetmail.done"));
             });
