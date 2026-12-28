@@ -162,7 +162,8 @@ public final class TriTermDev{
         target.sub = tail;
         if(fieldName.isEmpty()) return target;
         Field field = findField(cls, fieldName);
-        if(field == null || !Modifier.isStatic(field.getModifiers())) return null;
+        if(field == null || !Modifier.isStatic(field.getModifiers())
+            || !Content.class.isAssignableFrom(field.getType())) return null;
         try{
             field.setAccessible(true);
             target.field = field;

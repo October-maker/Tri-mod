@@ -9,13 +9,18 @@ import arc.util.serialization.Jval;
 import mindustry.Vars;
 import mindustry.game.Team;
 import mindustry.gen.Building;
+import mindustry.gen.Groups;
+import mindustry.gen.Unit;
+import mindustry.type.UnitType;
 
 /**
  * 终端级扩展 ACL（POSIX 风格 9 位权限 + 命名用户/组 + 默认继承）。
  *
- * <p>权限位：{@code r=4 w=2 x=1}；基础位按所有者/队伍组/其他三段，默认 {@code u=rwx,g=rwx,o=r}。
- * 规则按“范围 + 主体 + 先后”叠加：<br>
- * {@code all < team < type < type-team < building}，同范围内
+ * <p>权限位：{@code r=4 w=2 x=1}；基础位按所有者/队伍组/其他三段，默认 {@code u=rwx,g=rwx,o=---}。
+ * 普通用户读取方块/单位实例受 ACL 的 {@code r} 位约束（不同用户/队伍可读或不可读）；{@code w}/{@code x}
+ * 位仅用于展示和 ACL 记录，任何写入/破坏性操作仍由 root 硬约束。
+ * 规则按“范围 + 主体 + 先后”叠加：方块 {@code all < team < type < type-team < building}，
+ * 单位 {@code unit-all < unit-team < unit-type < unit-type-team < unit}；同范围内
  * {@code other < group < owner < g:name < u:name}。
  *
  * <p>继承用创建序号而不是“当前集合快照”：地图载入的方块 {@code createdAt=-1}，
@@ -47,6 +52,10 @@ public class TriTermAcl{
                 case "team": return 1;
                 case "type": return 2;
                 case "type-team": return 3;
+                case "unit-all": return 0;
+                case "unit-team": return 1;
+                case "unit-type": return 2;
+                case "unit-type-team": return 3;
                 default: return 4;
             }
         }
@@ -148,7 +157,7 @@ public class TriTermAcl{
         boolean owner = TriTermOwner.isOwner(building, session.user);
         boolean group = TriTermOwner.inGroup(session, building);
 
-        int[] cls = new int[]{7, 7, 4};
+        int[] cls = new int[]{7, 7, 0};
         Seq<Entry> named = new Seq<>();
 
         for(Entry e : entries){
@@ -181,12 +190,87 @@ public class TriTermAcl{
         return eff & 7;
     }
 
+    /** 普通用户能否读取该方块实例（root 恒可读）；仅检查 ACL 的 r 位。 */
+    public static boolean canRead(TriTermSession session, Building building){
+        return building != null && (mode(session, building) & R) != 0;
+    }
+
+    /** 当前会话是否有权读取单位实例（root 恒可读）。 */
+    public static boolean canRead(TriTermSession session, Unit unit){
+        return unit != null && (mode(session, unit) & R) != 0;
+    }
+
+    private static boolean isUnitScope(String scope){
+        return scope != null && scope.startsWith("unit");
+    }
+
+    private static boolean principalMatches(Entry e, TriTermSession session){
+        if(e.principal.startsWith("user:")){
+            return e.principal.substring(5).equals(session.user);
+        }
+        if(e.principal.startsWith("grp:")){
+            String g = e.principal.substring(4);
+            return ("root".equals(g) && session.isRoot())
+                || ("users".equals(g) && !session.isRoot())
+                || ("team-" + (session.team == null ? "none" : session.team.name)).equals(g);
+        }
+        return false;
+    }
+
+    /** 求某个单位上当前会话的有效权限（3 位：rwx）。root 恒为 7。 */
+    public static int mode(TriTermSession session, Unit unit){
+        if(session == null || unit == null) return 0;
+        session.refreshTeam();
+        if(session.isRoot()) return 7;
+
+        boolean owner = TriTermOwner.isOwner(unit, session.user);
+        boolean group = TriTermOwner.inGroup(session, unit);
+
+        int[] cls = new int[]{7, 7, 0};
+        Seq<Entry> named = new Seq<>();
+        for(Entry e : entries){
+            if(!matches(e, unit, session)) continue;
+            if("owner".equals(e.principal)) cls[0] = applyOp(cls[0], e.mode, e.op);
+            else if("group".equals(e.principal)) cls[1] = applyOp(cls[1], e.mode, e.op);
+            else if("other".equals(e.principal)) cls[2] = applyOp(cls[2], e.mode, e.op);
+            else named.add(e);
+        }
+        int eff = owner ? cls[0] : group ? cls[1] : cls[2];
+        return applyNamed(eff, named, session) & 7;
+    }
+
+    private static int applyNamed(int eff, Seq<Entry> named, TriTermSession session){
+        named.sort((a, b) -> {
+            int c = Integer.compare(a.scopeRank(), b.scopeRank());
+            if(c != 0) return c;
+            c = Integer.compare(a.principalRank(), b.principalRank());
+            if(c != 0) return c;
+            return Integer.compare(a.order, b.order);
+        });
+        for(Entry e : named){
+            if(principalMatches(e, session)) eff = applyOp(eff, e.mode, e.op);
+        }
+        return eff;
+    }
+
     /** 基础三段（不看会话），用于 getfacl/ls -l。 */
     public static int[] baseMode(Building building){
-        int[] cls = new int[]{7, 7, 4};
+        int[] cls = new int[]{7, 7, 0};
         if(building == null) return cls;
         for(Entry e : entries){
             if(!matches(e, building, null)) continue;
+            if("owner".equals(e.principal)) cls[0] = applyOp(cls[0], e.mode, e.op);
+            else if("group".equals(e.principal)) cls[1] = applyOp(cls[1], e.mode, e.op);
+            else if("other".equals(e.principal)) cls[2] = applyOp(cls[2], e.mode, e.op);
+        }
+        return cls;
+    }
+
+    public static int[] baseMode(Unit unit){
+        int[] cls = new int[]{7, 7, 0};
+        if(unit == null) return cls;
+        for(Entry e : entries){
+            if(!matches(e, unit, null)) continue;
             if("owner".equals(e.principal)) cls[0] = applyOp(cls[0], e.mode, e.op);
             else if("group".equals(e.principal)) cls[1] = applyOp(cls[1], e.mode, e.op);
             else if("other".equals(e.principal)) cls[2] = applyOp(cls[2], e.mode, e.op);
@@ -202,6 +286,7 @@ public class TriTermAcl{
 
     private static boolean matches(Entry e, Building b, TriTermSession session){
         if(b == null) return false;
+        if(isUnitScope(e.scope)) return false;
         if(!e.scope.equals("all")){
             if("team".equals(e.scope) && !e.key.equalsIgnoreCase(b.team.name)) return false;
             if("type".equals(e.scope) && !e.key.equalsIgnoreCase(b.block.name)) return false;
@@ -217,6 +302,30 @@ public class TriTermAcl{
             return c < 0 || c <= e.until;
         }
         return true;
+    }
+
+    private static boolean matches(Entry e, Unit unit, TriTermSession session){
+        if(unit == null || !isUnitScope(e.scope)) return false;
+        if("unit-team".equals(e.scope) && !e.key.equalsIgnoreCase(unit.team.name)) return false;
+        if("unit-type".equals(e.scope) && (unit.type == null || !e.key.equalsIgnoreCase(unit.type.name))) return false;
+        if("unit-type-team".equals(e.scope)){
+            if(unit.type == null) return false;
+            String[] pair = e.key.split("\\|", 2);
+            if(pair.length < 2 || !pair[0].equalsIgnoreCase(unit.type.name) || !pair[1].equalsIgnoreCase(unit.team.name)) return false;
+        }
+        if("unit".equals(e.scope) && (!e.key.equals(String.valueOf(unit.id)) || !e.map.equals(mapKey()))) return false;
+        if(e.def){
+            return createdAt(unit) > e.since;
+        }
+        if(e.hasUntil){
+            long c = createdAt(unit);
+            return c <= e.until;
+        }
+        return true;
+    }
+
+    private static long createdAt(Unit unit){
+        return unit == null ? -1 : unit.id;
     }
 
     /** 增加或替换一条规则（同范围/主体/地图/def 视为同一条）。 */
@@ -245,15 +354,24 @@ public class TriTermAcl{
     /** 记录默认继承的起点（-d）。 */
     public static void markDefault(Entry e){
         e.hasSince = true;
-        e.since = counter;
+        e.since = timeMark(e.scope);
         e.hasUntil = false;
     }
 
-    /** 记录“只影响现存方块”的终点（-R）。 */
+    /** 记录“只影响现存对象”的终点（-R）。 */
     public static void markRecursive(Entry e){
         e.hasUntil = true;
-        e.until = counter;
+        e.until = timeMark(e.scope);
         e.hasSince = false;
+    }
+
+    private static long timeMark(String scope){
+        if(!isUnitScope(scope)) return counter;
+        long max = -1;
+        for(Unit u : Groups.unit){
+            max = Math.max(max, u.id);
+        }
+        return max;
     }
 
     public static Entry find(String scope, String key, String map, String principal, boolean def){
@@ -402,7 +520,7 @@ public class TriTermAcl{
     }
 
     private static int[] scopeBase(String scope, String key, String map, boolean def){
-        int[] cls = new int[]{7, 7, 4};
+        int[] cls = new int[]{7, 7, 0};
         for(Entry e : entries){
             if(!e.scope.equals(scope) || !e.key.equals(key) || !e.map.equals(map) || e.def != def) continue;
             if("owner".equals(e.principal)) cls[0] = applyOp(cls[0], e.mode, e.op);
@@ -427,7 +545,22 @@ public class TriTermAcl{
         return sb.toString();
     }
 
-    /** 目标解析结果：路径对应的一批方块与规则范围。 */
+    /** 单位实例的 ACL 文本（stat 用）。 */
+    public static String statText(Unit u){
+        if(u == null) return "";
+        StringBuilder sb = new StringBuilder();
+        sb.append("# ACL for /dev/units/").append(u.id).append('\n');
+        sb.append("user::").append(rwx(baseMode(u)[0])).append('\n');
+        sb.append("group::").append(rwx(baseMode(u)[1])).append('\n');
+        sb.append("other::").append(rwx(baseMode(u)[2])).append('\n');
+        for(Entry e : namedFor("unit", String.valueOf(u.id), mapKey(), false)){
+            String who = e.principal.startsWith("user:") ? "user:" + e.principal.substring(5) : "group:" + e.principal.substring(4);
+            sb.append(who).append(':').append(rwx(e.mode)).append('\n');
+        }
+        return sb.toString();
+    }
+
+    /** 目标解析结果：路径对应的一批方块/单位与规则范围。 */
     public static class Target{
         public boolean ok;
         public String error;
@@ -436,6 +569,7 @@ public class TriTermAcl{
         public String key = "";
         public String map = "";
         public Seq<Building> buildings = new Seq<>();
+        public Seq<Unit> units = new Seq<>();
 
         public String root(){
             switch(scope){
@@ -446,6 +580,14 @@ public class TriTermAcl{
                     return "/dev/buildings/by-type/" + p[0] + "/by-team/" + p[1];
                 }
                 case "all": return "/dev/buildings";
+                case "unit-type": return "/dev/units/by-type/" + key;
+                case "unit-team": return "/dev/units/by-team/" + key;
+                case "unit-type-team": {
+                    String[] p = key.split("\\|", 2);
+                    return "/dev/units/by-type/" + p[0] + "/by-team/" + p[1];
+                }
+                case "unit-all": return "/dev/units";
+                case "unit": return "/dev/units/" + key;
                 default: return path;
             }
         }
@@ -454,7 +596,14 @@ public class TriTermAcl{
             if("building".equals(scope)){
                 return "/dev/buildings/" + key;
             }
+            if("unit".equals(scope)){
+                return "/dev/units/" + key;
+            }
             return root();
+        }
+
+        public boolean single(){
+            return "building".equals(scope) || "unit".equals(scope);
         }
     }
 
@@ -465,8 +614,11 @@ public class TriTermAcl{
         t.map = mapKey();
         String p = TriTermFs.alias(TriTermFs.normalize(path));
 
+        if(p.startsWith("/dev/units")){
+            return unitTarget(t, p);
+        }
         if(!(p.equals("/dev/buildings") || p.startsWith("/dev/buildings/"))){
-            t.error = "Operation not supported: ACL 只支持 /dev/buildings 及其视图";
+            t.error = "Operation not supported: ACL 只支持 /dev/buildings、/dev/units 及其视图";
             return t;
         }
 
@@ -547,6 +699,84 @@ public class TriTermAcl{
         return t;
     }
 
+    /** 解析 /dev/units 及其视图。 */
+    private static Target unitTarget(Target t, String p){
+        if(p.equals("/dev/units")){
+            t.scope = "unit-all";
+            t.units = TriTermFs.allUnits();
+            t.ok = true;
+            return t;
+        }
+        if(!p.startsWith("/dev/units/")){
+            t.error = "No such unit path: " + p;
+            return t;
+        }
+        String rest = p.substring("/dev/units/".length());
+        String[] parts = rest.split("/");
+        if(parts.length == 1 && !"by-type".equals(parts[0]) && !"by-team".equals(parts[0])){
+            int id = TriTermFs.unitId(parts[0]);
+            Unit u = id < 0 ? null : TriTermProc.findUnit(id);
+            if(u == null){
+                t.error = "No such unit: " + p;
+                return t;
+            }
+            t.scope = "unit";
+            t.key = String.valueOf(u.id);
+            t.units.add(u);
+            t.ok = true;
+            return t;
+        }
+        if(parts.length >= 2 && "by-type".equals(parts[0])){
+            UnitType type = Vars.content.unit(parts[1]);
+            if(type == null){
+                t.error = "No such unit type: " + parts[1];
+                return t;
+            }
+            if(parts.length == 2){
+                t.scope = "unit-type";
+                t.key = type.name;
+            }else if(parts.length == 4 && "by-team".equals(parts[2])){
+                Team team = TriTermOwner.teamByName(parts[3]);
+                if(team == null){
+                    t.error = "No such team: " + parts[3];
+                    return t;
+                }
+                t.scope = "unit-type-team";
+                t.key = type.name + "|" + team.name;
+            }else{
+                t.error = "Not a directory: " + p;
+                return t;
+            }
+        }else if(parts.length >= 2 && "by-team".equals(parts[0])){
+            Team team = TriTermOwner.teamByName(parts[1]);
+            if(team == null){
+                t.error = "No such team: " + parts[1];
+                return t;
+            }
+            if(parts.length == 2){
+                t.scope = "unit-team";
+                t.key = team.name;
+            }else if(parts.length == 4 && "by-type".equals(parts[2])){
+                UnitType type = Vars.content.unit(parts[3]);
+                if(type == null){
+                    t.error = "No such unit type: " + parts[3];
+                    return t;
+                }
+                t.scope = "unit-type-team";
+                t.key = type.name + "|" + team.name;
+            }else{
+                t.error = "Not a directory: " + p;
+                return t;
+            }
+        }else{
+            t.error = "No such unit or view: " + p;
+            return t;
+        }
+        t.units = TriTermFs.unitsIn(t.scope, t.key);
+        t.ok = true;
+        return t;
+    }
+
     /** 兼容旧调用：返回方块集合。 */
     public static Seq<Building> targetBuildings(String path){
         Target t = target(path);
@@ -557,7 +787,7 @@ public class TriTermAcl{
     public static Entry ensure(String scope, String key, String map, String principal, int mode, char op, boolean def, boolean recursive){
         Entry e = put(scope, key, map, principal, mode, op, def, recursive);
         if(def) markDefault(e);
-        else if(recursive && !"building".equals(scope)) markRecursive(e);
+        else if(recursive && !("building".equals(scope) || "unit".equals(scope))) markRecursive(e);
         save();
         return e;
     }

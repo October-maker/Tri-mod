@@ -2,11 +2,9 @@ package triangle.black.TriTerm.command;
 
 import arc.struct.Seq;
 import mindustry.gen.Building;
-import triangle.black.TriTerm.TriTermAcl;
 import triangle.black.TriTerm.TriTermConfirm;
 import triangle.black.TriTerm.TriTermDispatch;
 import triangle.black.TriTerm.TriTermFs;
-import triangle.black.TriTerm.TriTermOwner;
 import triangle.black.TriTerm.TriTermProc;
 import triangle.black.TriTerm.TriTermSession;
 
@@ -22,7 +20,7 @@ public class CoreProcCommands{
     }
 
     private static int ps(TriTermSession s, Seq<String> args, String stdin, StringBuilder out){
-        for(String line : TriTermProc.ps(args.contains("aux", false) || args.contains("-e", false), s.user)){
+        for(String line : TriTermProc.ps(args.contains("aux", false) || args.contains("-e", false), s)){
             out.append(line).append('\n');
         }
         return 0;
@@ -41,13 +39,17 @@ public class CoreProcCommands{
             out.append("pgrep: missing pattern\n");
             return 2;
         }
-        Seq<String> pids = TriTermProc.pgrep(pattern, full);
+        Seq<String> pids = TriTermProc.pgrep(pattern, full, s);
         for(String pid : pids) out.append(pid).append('\n');
         return pids.size > 0 ? 0 : 1;
     }
 
-    /** 信号：TERM（默认，停用方块 / 杀死单位）、KILL、STOP（停用）、CONT（启用）。 */
+    /** 信号：TERM（默认，停用方块 / 杀死单位）、KILL、STOP（停用）、CONT（启用）；仅 root 可运行。 */
     private static int kill(TriTermSession s, Seq<String> args, String stdin, StringBuilder out){
+        if(!s.isRoot()){
+            out.append("kill: Operation not permitted（需要 root 权限）\n");
+            return 1;
+        }
         String signal = "TERM";
         String pidArg = null;
         for(int i = 0; i < args.size; i++){
@@ -84,10 +86,6 @@ public class CoreProcCommands{
     }
 
     private static int killUnit(TriTermSession s, mindustry.gen.Unit u, String signal, StringBuilder out){
-        if(!(s.isRoot() || TriTermOwner.ownerName(u).equals(s.user))){
-            out.append("kill: (").append(u.id).append(") - Operation not permitted\n");
-            return 1;
-        }
         if("STOP".equals(signal) || "CONT".equals(signal)){
             out.append("kill: ").append(signal).append(" not supported for units\n");
             return 1;
@@ -98,10 +96,6 @@ public class CoreProcCommands{
     }
 
     private static int killBuilding(TriTermSession s, Building b, String signal, StringBuilder out){
-        if(!(s.isRoot() || (TriTermAcl.mode(s, b) & TriTermAcl.X) != 0)){
-            out.append("kill: (").append(TriTermProc.pid(b)).append(") - Operation not permitted\n");
-            return 1;
-        }
         if("STOP".equals(signal)){
             b.enabled = false;
             out.append("kill: ").append(TriTermProc.pid(b)).append(" stopped\n");

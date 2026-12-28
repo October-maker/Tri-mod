@@ -9,6 +9,7 @@ import mindustry.gen.Groups;
 import mindustry.gen.Unit;
 import mindustry.world.Block;
 import mindustry.world.Tile;
+import triangle.black.TriTerm.TriTermAcl;
 import triangle.black.TriTerm.TriTermDispatch;
 import triangle.black.TriTerm.TriTermFs;
 import triangle.black.TriTerm.TriTermRef;
@@ -52,6 +53,10 @@ public class CoreFsCommands{
         }
         path = TriTermFs.resolve(s, path == null ? "." : path);
 
+        if(TriTermFs.isReadDenied(s, path)){
+            out.append("ls: cannot access '").append(path).append("': Permission denied\n");
+            return 2;
+        }
         String gate = TriTermWorlds.gate(path);
         if(gate != null){
             TriTermDispatch.Result mounted = TriTermWorlds.autoMount(s, gate);
@@ -67,7 +72,7 @@ public class CoreFsCommands{
             out.append(TriTermFs.lsEntry(s, parentOf(path), leafOf(path), longFormat, values)).append('\n');
             return 0;
         }
-        Seq<String> names = TriTermFs.list(path);
+        Seq<String> names = TriTermFs.list(s, path);
         for(String name : names){
             out.append(TriTermFs.lsEntry(s, path, name, longFormat, values)).append('\n');
         }
@@ -78,6 +83,10 @@ public class CoreFsCommands{
         String target = args.size == 0 ? s.home : args.first();
         if(target.equals("-")) target = s.env.get("OLDPWD", s.home);
         String path = TriTermFs.resolve(s, target);
+        if(TriTermFs.isReadDenied(s, path)){
+            out.append("cd: ").append(target).append(": Permission denied\n");
+            return 2;
+        }
         if(!TriTermFs.exists(path)){
             out.append("cd: ").append(target).append(": No such file or directory\n");
             return 2;
@@ -105,6 +114,11 @@ public class CoreFsCommands{
         int code = 0;
         for(String arg : args){
             String path = TriTermFs.resolve(s, arg);
+            if(TriTermFs.isReadDenied(s, path)){
+                out.append("cat: ").append(arg).append(": Permission denied\n");
+                code = 1;
+                continue;
+            }
             String gate = TriTermWorlds.gate(path);
             if(gate != null){
                 TriTermDispatch.Result mounted = TriTermWorlds.autoMount(s, gate);
@@ -135,6 +149,10 @@ public class CoreFsCommands{
             return 1;
         }
         String path = TriTermFs.resolve(s, args.first());
+        if(TriTermFs.isReadDenied(s, path)){
+            out.append("stat: cannot statx '").append(args.first()).append("': Permission denied\n");
+            return 1;
+        }
         String gate = TriTermWorlds.gate(path);
         if(gate != null){
             TriTermDispatch.Result mounted = TriTermWorlds.autoMount(s, gate);
@@ -160,6 +178,10 @@ public class CoreFsCommands{
             else if(!a.startsWith("-")) root = a;
         }
         String path = TriTermFs.resolve(s, root);
+        if(TriTermFs.isReadDenied(s, path)){
+            out.append("find: '").append(root).append("': Permission denied\n");
+            return 1;
+        }
         String regex = name == null ? null : glob(name);
         int found = 0;
 
@@ -176,10 +198,11 @@ public class CoreFsCommands{
         }
 
         if(path.equals("/ui") || path.startsWith("/ui/")) return 0;
-        if(path.startsWith("/world")){
+        if(path.equals("/world") || path.startsWith("/world/")){
             String kind = type == null ? "t" : type;
             if("u".equals(kind)){
                 for(Unit u : Groups.unit){
+                    if(!TriTermAcl.canRead(s, u)) continue;
                     if(group != null && !u.team.name.equalsIgnoreCase(group)) continue;
                     if(regex != null && !matches(regex, u.type.name)) continue;
                     out.append("/world/units/").append(u.id).append(' ').append(u.type.name)
@@ -188,6 +211,7 @@ public class CoreFsCommands{
                 }
             }else if("b".equals(kind)){
                 for(Building b : TriTermFs.allBuildings()){
+                    if(!TriTermAcl.canRead(s, b)) continue;
                     if(group != null && !b.team.name.equalsIgnoreCase(group)) continue;
                     if(regex != null && !matches(regex, b.block.name)) continue;
                     out.append("/dev/buildings/").append(TriTermFs.pos(b)).append(' ').append(b.block.name)
@@ -200,7 +224,9 @@ public class CoreFsCommands{
                         Tile t = Vars.world.tile(x, y);
                         if(t == null) continue;
                         if(t.block() == null || t.block().isAir()) continue;
-                        if(group != null && (t.build == null || !t.build.team.name.equalsIgnoreCase(group))) continue;
+                        Building wb = TriTermFs.buildingAt(x, y);
+                        if(wb != null && !TriTermAcl.canRead(s, wb)) continue;
+                        if(group != null && (wb == null || !wb.team.name.equalsIgnoreCase(group))) continue;
                         if(regex != null && !matches(regex, t.block().name)) continue;
                         out.append(x).append(',').append(y).append(' ').append(t.block().name).append('\n');
                         found++;
@@ -213,11 +239,24 @@ public class CoreFsCommands{
 
         if(path.startsWith("/dev/buildings")){
             for(Building b : TriTermFs.allBuildings()){
+                if(!TriTermAcl.canRead(s, b)) continue;
                 if(group != null && !b.team.name.equalsIgnoreCase(group)) continue;
                 if(regex != null && !matches(regex, b.block.name)) continue;
                 out.append("/dev/buildings/").append(TriTermFs.pos(b)).append(' ').append(b.block.name)
                     .append(" team=").append(b.team.name);
                 out.append('\n');
+                if(++found >= 400) break;
+            }
+            if(found == 0) out.append("find: no match\n");
+            return 0;
+        }
+
+        if(path.startsWith("/dev/units")){
+            for(Unit u : TriTermFs.readableUnits(s)){
+                if(group != null && !u.team.name.equalsIgnoreCase(group)) continue;
+                if(regex != null && !matches(regex, u.type.name)) continue;
+                out.append("/dev/units/").append(u.id).append(' ').append(u.type.name)
+                    .append(" team=").append(u.team.name).append('\n');
                 if(++found >= 400) break;
             }
             if(found == 0) out.append("find: no match\n");
@@ -251,7 +290,7 @@ public class CoreFsCommands{
             return 0;
         }
 
-        out.append("find: ").append(path).append(": 需要 -name，或先 cd /world、/ui、/dev/buildings、/content\n");
+        out.append("find: ").append(path).append(": 需要 -name，或先 cd /world、/ui、/dev/buildings、/dev/units、/content\n");
         return 1;
     }
 
@@ -268,6 +307,10 @@ public class CoreFsCommands{
         String text;
         if(rest.size > 1){
             String path = TriTermFs.resolve(s, rest.get(1));
+            if(TriTermFs.isReadDenied(s, path)){
+                out.append("grep: ").append(rest.get(1)).append(": Permission denied\n");
+                return 2;
+            }
             if(!TriTermFs.exists(path)){
                 out.append("grep: ").append(rest.get(1)).append(": No such file or directory\n");
                 return 2;
@@ -334,6 +377,10 @@ public class CoreFsCommands{
             return 0;
         }
         String src = ops.first();
+        if(!s.isRoot()){
+            out.append("mount: Operation not permitted（活化/挂载存档需要 root 权限）\n");
+            return 1;
+        }
         if(ops.size > 1 && !TriTermFs.normalize(ops.get(1)).equals(TriTermWorlds.MNT)){
             out.append("mount: only /mnt is supported as target\n");
             return 1;
@@ -355,6 +402,10 @@ public class CoreFsCommands{
     }
 
     private static int umount(TriTermSession s, Seq<String> args, String stdin, StringBuilder out){
+        if(!s.isRoot()){
+            out.append("umount: Operation not permitted（需要 root 权限）\n");
+            return 1;
+        }
         if(args.size > 0){
             String p = TriTermFs.normalize(args.first());
             if(!p.equals(TriTermWorlds.MNT) && !p.equals("/")){
@@ -388,12 +439,20 @@ public class CoreFsCommands{
                 out.append("@: no reference\n");
                 return 1;
             }
+            if(TriTermFs.isReadDenied(s, current) || TriTermFs.tilePickHidden(s, current)){
+                out.append("@: Permission denied\n");
+                return 1;
+            }
             out.append(pathOnly ? current : TriTermRef.describe(current)).append('\n');
             return 0;
         }
 
         String raw = operands.first();
         String path = TriTermFs.resolve(s, raw);
+        if(TriTermFs.isReadDenied(s, path)){
+            out.append("@: ").append(raw).append(": Permission denied\n");
+            return 1;
+        }
         if(!TriTermFs.exists(path)){
             out.append("@: ").append(raw).append(": No such file or directory\n");
             return 2;

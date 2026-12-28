@@ -69,6 +69,7 @@ public final class TriTermRef{
     private static String path;
     private static Pick lastPick;
     private static Pick pendingPick;
+    private static boolean denied;
     private static TriTermPickProcessor processor;
 
     private TriTermRef(){
@@ -191,6 +192,13 @@ public final class TriTermRef{
         return value;
     }
 
+    /** 最近一次抓取是否因 ACL 读权限被拒绝（不修改引用、不复制剪贴板、不输出路径）。 */
+    public static boolean consumeDenied(){
+        boolean value = denied;
+        denied = false;
+        return value;
+    }
+
     /** 按当前鼠标位置抓取引用。 */
     public static Pick captureCursor(){
         return captureAt(Core.input.mouseX(), Core.input.mouseY());
@@ -204,6 +212,11 @@ public final class TriTermRef{
      * 点在 TriTerm 自身窗口上时返回 null，不抓取。
      */
     public static Pick captureAt(int screenX, int screenY){
+        return captureAt(screenX, screenY, TriTerm.captureSession());
+    }
+
+    public static Pick captureAt(int screenX, int screenY, TriTermSession session){
+        denied = false;
         if(Core.scene == null) return null;
 
         Vec2 stage = Core.scene.screenToStageCoordinates(new Vec2(screenX, screenY));
@@ -230,12 +243,21 @@ public final class TriTermRef{
             float wx = world.x, wy = world.y;
             Tile tile = Vars.world.tileWorld(wx, wy);
             if(tile != null){
-                if(tile.build != null){
-                    return setPickPath("/world/buildings/" + TriTermFs.pos(tile.build));
+                Building building = tile.build != null ? tile.build : Vars.world.build(tile.x, tile.y);
+                if(building != null){
+                    if(!TriTermAcl.canRead(session, building)){
+                        denied = true;
+                        return null;
+                    }
+                    return setPickPath("/world/buildings/" + TriTermFs.pos(building));
                 }
-                Unit unit = nearestUnit(wx, wy);
+                Unit unit = nearestUnit(wx, wy, session);
                 if(unit != null){
                     return setPickPath("/dev/units/" + unit.id);
+                }
+                if(hasUnreadableUnit(wx, wy, session)){
+                    denied = true;
+                    return null;
                 }
                 return setPickPath("/world/" + tile.x + "," + tile.y);
             }
@@ -313,11 +335,12 @@ public final class TriTermRef{
         return element != null && !(element instanceof arc.scene.Group);
     }
 
-    private static Unit nearestUnit(float x, float y){
+    private static Unit nearestUnit(float x, float y, TriTermSession session){
         Unit best = null;
         float bestDistance = Float.MAX_VALUE;
         for(Unit unit : Groups.unit){
             if(unit.type == null) continue;
+            if(!TriTermAcl.canRead(session, unit)) continue;
             float radius = Math.max(4f, unit.type.hitSize * 0.5f + 2f);
             float dx = unit.x - x, dy = unit.y - y;
             float distance = dx * dx + dy * dy;
@@ -327,5 +350,16 @@ public final class TriTermRef{
             }
         }
         return best;
+    }
+
+    private static boolean hasUnreadableUnit(float x, float y, TriTermSession session){
+        for(Unit unit : Groups.unit){
+            if(unit.type == null) continue;
+            if(TriTermAcl.canRead(session, unit)) continue;
+            float radius = Math.max(4f, unit.type.hitSize * 0.5f + 2f);
+            float dx = unit.x - x, dy = unit.y - y;
+            if(dx * dx + dy * dy <= radius * radius) return true;
+        }
+        return false;
     }
 }

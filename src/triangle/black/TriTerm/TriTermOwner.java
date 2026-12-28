@@ -10,8 +10,8 @@ import mindustry.gen.Unit;
  * 身份与所有者模型。
  *
  * <ul>
- *   <li>root：调试模式下的 {@code TriSelf}，可绕过一切权限（不可变对象除外）。</li>
- *   <li>普通用户：默认模式下的玩家名称；没有 sudo/su，root 专属操作返回 EPERM。</li>
+ *   <li>root：仅调试模式下显式登录的 {@code TriSelf} 账号（UID 0）；普通玩家名称即使与保留账号同名，也会按 Linux 账号规则回落为普通账号，无法获得 root。</li>
+ *   <li>普通用户：默认模式下的玩家名称（保留名 root/TriSelf 回落 someone）；没有 sudo/su，root 专属操作返回 EPERM。</li>
  *   <li>所有者：方块取 {@link Building#lastAccessed}（空则 root），单位取玩家名。</li>
  *   <li>组：方块与单位都属于 {@code team-<队伍名>}；root 另属 {@code root}，普通用户另属 {@code users}。</li>
  * </ul>
@@ -24,12 +24,15 @@ public class TriTermOwner{
     public static String ownerName(Building building){
         if(building == null) return "root";
         String name = building.lastAccessed;
-        return name == null || name.isEmpty() ? "root" : name;
+        if(name == null || name.isEmpty()) return "root";
+        return TriTermSession.normalizeUserName(name);
     }
 
     public static String ownerName(Unit unit){
         if(unit == null) return "root";
-        if(unit.isPlayer() && Vars.player != null) return Vars.player.plainName();
+        if(Vars.player != null && unit == Vars.player.unit()){
+            return TriTermSession.normalizeUserName(Vars.player.plainName());
+        }
         return "root";
     }
 
@@ -43,6 +46,10 @@ public class TriTermOwner{
 
     public static boolean isOwner(Building building, String user){
         return user != null && user.equals(ownerName(building));
+    }
+
+    public static boolean isOwner(Unit unit, String user){
+        return user != null && user.equals(ownerName(unit));
     }
 
     /** 会话是否属于方块所在的队伍组。 */
@@ -76,8 +83,9 @@ public class TriTermOwner{
         }
         if(Vars.player != null){
             String name = Vars.player.plainName();
-            if(name != null && !name.isEmpty() && !out.contains(name)){
-                out.add(name);
+            if(name != null && !name.trim().isEmpty()){
+                name = TriTermSession.normalizeUserName(name);
+                if(!out.contains(name)) out.add(name);
             }
         }
         return out;

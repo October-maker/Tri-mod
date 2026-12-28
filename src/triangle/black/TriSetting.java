@@ -84,7 +84,7 @@ public class TriSetting{
     }
 
     /** 调试模式修改后的重启提示。 */
-    private static void showDebugRestartDialog(){
+    private static void showDebugRestartDialog(boolean previousValue){
         BaseDialog dialog = new BaseDialog(Core.bundle.get("tri.debugMode.restart.title"));
 
         Table panel = new Table();
@@ -97,7 +97,14 @@ public class TriSetting{
             Core.app.exit();
         }).size(170f, 54f).pad(0f).row();
 
-        panel.button("@cancel", dialog::hide).size(170f, 54f).pad(0f);
+        panel.button("@cancel", () -> {
+            // 取消本次修改：恢复修改前的调试模式设置（启用前取消即保持关闭），并且不重启游戏。
+            Core.settings.put(TriDebugMode.KEY, previousValue);
+            if(Vars.ui != null && Vars.ui.settings != null && Vars.ui.settings.dev != null){
+                Vars.ui.settings.dev.rebuild();
+            }
+            dialog.hide();
+        }).size(170f, 54f).pad(0f);
 
         dialog.cont.add(panel);
         dialog.show();
@@ -149,7 +156,7 @@ public class TriSetting{
             });
 
             // 调试模式：归入原版「开发者选项」页；只在启动时读取，修改后必须重启，避免运行中内容注册表变化
-            Vars.ui.settings.dev.checkPref(TriDebugMode.KEY, false, value -> showDebugRestartDialog());
+            Vars.ui.settings.dev.checkPref(TriDebugMode.KEY, false, value -> showDebugRestartDialog(!value));
         });
     }
 }

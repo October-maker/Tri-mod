@@ -8,6 +8,7 @@ import arc.struct.Seq;
 import arc.util.Log;
 import mindustry.Vars;
 import mindustry.mod.Mods.LoadedMod;
+import triangle.black.TriDebugMode;
 import triangle.triangle;
 
 /**
@@ -65,6 +66,8 @@ public final class MailLoader{
         ObjectSet<String> available = new ObjectSet<>();
         int loaded = 0;
         for(String id : groups.keys()){
+            // 占位邮件仅调试模式启用时加载；关闭时直接跳过对应 md，避免出现“未注册”报错。
+            if(!TriDebugMode.enabled() && id.startsWith("placeholder")) continue;
             MailRegistry.MailDef def = MailRegistry.find(id);
             Fi file = pick(groups.get(id));
             if(def == null){

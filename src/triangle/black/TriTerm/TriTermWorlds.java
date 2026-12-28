@@ -13,7 +13,6 @@ import mindustry.gen.Groups;
 import mindustry.gen.Unit;
 import mindustry.io.SaveIO;
 import mindustry.io.SaveMeta;
-import mindustry.io.SaveOptions;
 import mindustry.world.Tile;
 import mindustry.world.Tiles;
 import mindustry.world.WorldContext;
@@ -25,8 +24,8 @@ import mindustry.world.WorldContext;
  * 临时活化。解析在隔离的 {@link World} 上完成，结束时会还原实体组与游戏规则引用，但存档内的
  * 数据补丁仍可能影响当前内容，因此首次访问必须输入 {@code yes}。
  *
- * <p>限制：解析只在主菜单进行（存档解析会改写 {@code Vars.state.rules}，在游戏内解析等于破坏
- * 当前对局）；所有路径只读，写入返回 {@code Read-only file system}。
+ * <p>权限：自动活化、手动 mount/umount 均需 root（调试模式）；活化后所有路径只读，
+ * 写入返回 {@code Read-only file system}。当前正在玩的存档会拒绝活化。
  */
 public class TriTermWorlds{
 
@@ -127,6 +126,9 @@ public class TriTermWorlds{
      * 若 /mnt 已被别的存档占用，先弹一次“是否替换”的 yes，替换后再走活化提示（共两次 yes）。
      */
     public static TriTermDispatch.Result autoMount(TriTermSession session, String name){
+        if(session == null || !session.isRoot()){
+            return TriTermDispatch.result("Permission denied: 活化/挂载存档需要 root 权限（启用Tri调试模式）", 1);
+        }
         Archive a = archive(name);
         if(a == null) return TriTermDispatch.result("mount: /worlds/" + name + ": No such save", 1);
 
@@ -166,6 +168,7 @@ public class TriTermWorlds{
 
     /** 挂载前的风险说明 + yes 确认；确认后活化并挂到 /mnt。 */
     public static String mountPrompt(TriTermSession session, String name){
+        if(session == null || !session.isRoot()) return "mount: Operation not permitted（活化/挂载存档需要 root 权限）";
         Archive a = archive(name);
         if(a == null) return "mount: /worlds/" + name + ": No such save";
         if(mounted != null){
@@ -366,87 +369,6 @@ public class TriTermWorlds{
             for(mindustry.gen.PowerGraphUpdaterc p : snapPower) Groups.powerGraph.add(p);
             Vars.state.rules = rules;
             Vars.state.map = map;
-        }
-    }
-
-    /**
-     * 用当前模组把存档重写到另一个文件（pacman 重写 .msav 用）。
-     *
-     * <p>在隔离的 {@link World} 与全新 {@link mindustry.core.GameState} 里加载原存档，
-     * 再用 {@link SaveIO#write(Fi, SaveOptions)} 写到 {@code target}；调用方负责先备份、
-     * 校验 target 并替换原文件。结束后还原 {@code Vars.state}/{@code Vars.world} 与实体组。
-     *
-     * @return null 表示成功，否则为可展示的错误原因
-     */
-    public static String rewrite(Fi file, Fi target, SaveOptions options){
-        if(!file.exists()) return "No such save: " + file.name();
-        World scratch = new World();
-        WorldContext context = archiveContext(scratch);
-        if(context == null) return "当前版本没有可用的世界上下文，无法重写。";
-
-        Seq<Building> snapBuild = new Seq<>();
-        for(Building b : Groups.build) snapBuild.add(b);
-        Seq<Unit> snapUnit = new Seq<>();
-        for(Unit u : Groups.unit) snapUnit.add(u);
-        Seq<Entityc> snapAll = new Seq<>();
-        for(Entityc e : Groups.all) snapAll.add(e);
-        Seq<mindustry.gen.PowerGraphUpdaterc> snapPower = new Seq<>();
-        for(mindustry.gen.PowerGraphUpdaterc p : Groups.powerGraph) snapPower.add(p);
-
-        mindustry.core.GameState oldState = Vars.state;
-        World oldWorld = Vars.world;
-        Vars.state = new mindustry.core.GameState();
-        Vars.world = scratch;
-        try{
-            SaveIO.load(file, context);
-            SaveIO.write(target, options);
-            return null;
-        }catch(Throwable t){
-            arc.util.Log.err("[worlds] rewrite failed: " + file.name(), t);
-            return rootCause(t);
-        }finally{
-            if(Vars.world == scratch){
-                Seq<Entityc> extra = new Seq<>();
-                for(Entityc e : Groups.all){
-                    if(!snapAll.contains(e, true)) extra.add(e);
-                }
-                for(Entityc e : extra){
-                    try{
-                        e.remove();
-                    }catch(Throwable ignored){
-                    }
-                }
-                Seq<Building> extraBuild = new Seq<>();
-                for(Building b : Groups.build){
-                    if(!snapBuild.contains(b, true)) extraBuild.add(b);
-                }
-                for(Building b : extraBuild){
-                    try{
-                        b.remove();
-                    }catch(Throwable ignored){
-                    }
-                }
-                Seq<Unit> extraUnit = new Seq<>();
-                for(Unit u : Groups.unit){
-                    if(!snapUnit.contains(u, true)) extraUnit.add(u);
-                }
-                for(Unit u : extraUnit){
-                    try{
-                        u.remove();
-                    }catch(Throwable ignored){
-                    }
-                }
-            }
-            Vars.world = oldWorld;
-            Vars.state = oldState;
-            Groups.build.clear();
-            for(Building b : snapBuild) Groups.build.add(b);
-            Groups.unit.clear();
-            for(Unit u : snapUnit) Groups.unit.add(u);
-            Groups.all.clear();
-            for(Entityc e : snapAll) Groups.all.add(e);
-            Groups.powerGraph.clear();
-            for(mindustry.gen.PowerGraphUpdaterc p : snapPower) Groups.powerGraph.add(p);
         }
     }
 

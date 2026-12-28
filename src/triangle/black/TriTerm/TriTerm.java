@@ -20,7 +20,8 @@ import triangle.black.TriDebugMode;
  * 终端开关是原生 KeyBind（默认 F7，备份 Ctrl+Alt+F8），在「设置 → 控制」的 TriTerm 分组里改键；
  * {@code @} 抓取也是原生绑定（默认 Ctrl+Alt+鼠标左键）。Ctrl+Alt+左键由输入处理器抢先消费，
  * 把光标下的方块、单位、地块或 UI 存为 {@code @} 引用，原生游戏收不到这次点击。
- * 终端在游戏内外都可打开，写操作仍只在调试模式 + root 下允许。
+ * 终端在游戏内外都可打开；普通用户读取方块与单位实例受 ACL 的 r 位约束（同队可读、其他队伍默认不可读），
+ * 所有写入、破坏性操作与存档活化仍只在调试模式 + root 下允许（w/x 硬约束）。
  */
 public class TriTerm{
 
@@ -72,7 +73,7 @@ public class TriTerm{
             Events.on(ClientLoadEvent.class, e -> {
                 // 无键鼠自检：跑一遍核心命令，确认解析/调度/虚拟文件系统可用
                 TriTermSession test = new TriTermSession();
-                test.setUser(TriTermSession.ROOT_USER);
+                test.loginRoot();
                 arc.util.Log.info("[TriTermTest] binds @ | @ | @ | inputRegistered=@",
                     TriTermKeybinds.describe(TriTermKeybinds.toggle),
                     TriTermKeybinds.describe(TriTermKeybinds.pick),
@@ -118,36 +119,13 @@ public class TriTerm{
                     "chmod u+w " + path, "chmod u:someone+rwx " + path, "getfacl " + path,
                     "setfacl -m u:someone:rw " + path, "getfacl " + path,
                     "chmod u+x /dev/buildings", "chmod 755 /dev/buildings", "sudo ls /",
-                    "tri --version", "pacman"
+                    "tri --version"
                 );
                 for(String cmd : cmds){
                     TriTermDispatch.Result r = TriTermDispatch.exec(test, cmd);
                     String out = r.output == null ? "" : r.output.replace("\n", " | ");
                     if(out.length() > 220) out = out.substring(0, 220) + "...";
                     arc.util.Log.info("[TriTermTest] @ -> @ : @", cmd, r.code, out);
-                }
-                try{
-                    mindustry.game.Saves.SaveSlot probeSlot = null;
-                    for(mindustry.game.Saves.SaveSlot s : Vars.control.saves.getSaveSlots()){
-                        if(s.file != null && "0.msav".equals(s.file.name())){ probeSlot = s; break; }
-                    }
-                    if(probeSlot != null){
-                        arc.files.Fi copy = Vars.saveDirectory.child("tri-rewrite-probe.msav");
-                        arc.files.Fi out = Vars.saveDirectory.child("tri-rewrite-probe.out.msav");
-                        if(copy.exists()) copy.delete();
-                        if(out.exists()) out.delete();
-                        probeSlot.file.copyTo(copy);
-                        mindustry.io.SaveOptions opt = new mindustry.io.SaveOptions();
-                        opt.extraTags = TriSaveInfo.rewriteTags();
-                        String err = TriTermWorlds.rewrite(copy, out, opt);
-                        boolean valid = err == null && mindustry.io.SaveIO.isSaveValid(out);
-                        arc.util.Log.info("[TriTermTest] rewrite-probe err=@ valid=@ mods=@ savedTri=@",
-                            err, valid, java.util.Arrays.toString(probeSlot.meta.mods), TriSaveInfo.savedVersion(probeSlot));
-                        copy.delete();
-                        out.delete();
-                    }
-                }catch(Throwable t){
-                    arc.util.Log.warn("[TriTermTest] rewrite-probe failed: @", t.toString());
                 }
                 TriTermSession guest = new TriTermSession();
                 TriTermDispatch.Result denied = TriTermDispatch.exec(guest, "echo 999 > /proc/sys/tri/wave");
@@ -226,7 +204,7 @@ public class TriTerm{
     private static void runVfsSelfTest(String buildingPath, String uiTable){
         try{
             TriTermSession s = new TriTermSession();
-            s.setUser(TriTermSession.ROOT_USER);
+            s.loginRoot();
             arc.util.Log.info("[VfsTest] menu=@ world=@x@", Vars.state.isMenu(),
                 Vars.world == null ? -1 : Vars.world.width(), Vars.world == null ? -1 : Vars.world.height());
 
@@ -396,6 +374,8 @@ public class TriTerm{
             if(picked != null) notifyPick(picked);
         }
 
+        if(TriTermRef.consumeDenied()) notifyPickDenied();
+
         // 两条原生 KeyBind 都能开关终端：默认 F7 与 Ctrl+Alt+F8。
         if((TriTermKeybinds.tapped(TriTermKeybinds.toggle) || TriTermKeybinds.tapped(TriTermKeybinds.backup))
             && (window == null || !window.inputFocused())){
@@ -406,6 +386,22 @@ public class TriTerm{
         if(window != null){
             window.update();
         }
+    }
+
+    /** 抓取时用于 ACL 判断的当前会话身份；终端可见时沿用窗口会话，否则按默认登录身份构造。 */
+    public static TriTermSession captureSession(){
+        if(window != null && window.visible()) return window.session;
+        TriTermSession session = new TriTermSession();
+        if(TriDebugMode.enabled()) session.loginRoot();
+        else session.setUser(TriTermWindow.defaultLoginName());
+        return session;
+    }
+
+    /** 抓取目标因 ACL 读权限被拒绝：不覆盖引用、不复制剪贴板、不显示任何路径。 */
+    private static void notifyPickDenied(){
+        String message = "Permission denied: 当前身份无权读取该实例";
+        if(window != null && window.visible()) window.appendSystem("\n" + message + "\n");
+        else Vars.ui.showInfoFade(message);
     }
 
     /** 选中结果：第 1 行世界路径、第 2 行 VFS 实例根、第 3 行开发路径（仅调试模式），并把世界路径复制到剪贴板。 */

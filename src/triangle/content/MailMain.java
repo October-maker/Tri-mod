@@ -5,6 +5,7 @@ import mindustry.content.SectorPresets;
 import mindustry.ui.Menus;
 import triangle.black.TMail.MailRegistry;
 import triangle.black.TMail.TriInbox;
+import triangle.black.TriDebugMode;
 
 /**
  * TMail 的唯一注册总表：信件 id、解锁条件、归属、排序，以及 md 脚本块能调用的全部方法体。
@@ -33,16 +34,18 @@ public class MailMain{
             })
             .action("send", () -> Log.info("[TMail] Reply sent: electrolyticCell"));
 
-        // [调试] 10 封占位邮件：用于确认 content 卡片组的居中与椭圆缩放效果
+        // [调试] 10 封占位邮件：仅调试模式启用时注册并加载，用于确认 content 卡片组的居中与椭圆缩放效果
         // 01~02 可回信，03~04 可接收附件，05~06 同时支持接收附件与回信，07~10 仅可标记已读
-        for(int i = 1; i <= 10; i++){
-            String id = i < 10 ? "placeholder0" + i : "placeholder" + i;
-            MailRegistry.MailDef def = MailRegistry.mail(id).order(100 + i);
-            if(i <= 2 || (i >= 5 && i <= 6)){
-                def.action("send", () -> Log.info("[TMail] Reply sent: @", id));
-            }
-            if(i >= 3 && i <= 6){
-                def.action("collect", () -> Log.info("[TMail] Attachment collected: @", id));
+        if(TriDebugMode.enabled()){
+            for(int i = 1; i <= 10; i++){
+                String id = i < 10 ? "placeholder0" + i : "placeholder" + i;
+                MailRegistry.MailDef def = MailRegistry.mail(id).order(100 + i);
+                if(i <= 2 || (i >= 5 && i <= 6)){
+                    def.action("send", () -> Log.info("[TMail] Reply sent: @", id));
+                }
+                if(i >= 3 && i <= 6){
+                    def.action("collect", () -> Log.info("[TMail] Attachment collected: @", id));
+                }
             }
         }
 

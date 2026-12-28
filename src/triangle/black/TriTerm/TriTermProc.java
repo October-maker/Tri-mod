@@ -82,35 +82,44 @@ public class TriTermProc{
         return sb.toString();
     }
 
-    /** ps 表头 + 实体行。 */
-    public static Seq<String> ps(boolean all, String user){
+    /** ps 表头 + 当前会话按 ACL 可读的实体行。 */
+    public static Seq<String> ps(boolean all, TriTermSession session){
         Seq<String> lines = new Seq<>();
+        String user = session == null ? "" : session.user;
         lines.add("  PID USER       TEAM      TYPE                 HP        POS");
-        Groups.unit.each(u -> lines.add(String.format(java.util.Locale.ROOT,
-            "%5d %-10s %-9s %-20s %4d/%-4d %.1f,%.1f",
-            u.id, user, u.team.name, u.type.name,
-            (int)u.health, (int)u.maxHealth(), u.x / Vars.tilesize, u.y / Vars.tilesize)));
-        Groups.build.each(b -> lines.add(String.format(java.util.Locale.ROOT,
-            "%5d %-10s %-9s %-20s %4d/%-4d %d,%d",
-            pid(b), user, b.team.name, b.block.name,
-            (int)b.health, (int)b.maxHealth(), b.tile.x, b.tile.y)));
+        for(Unit u : Groups.unit){
+            if(!TriTermAcl.canRead(session, u)) continue;
+            lines.add(String.format(java.util.Locale.ROOT,
+                "%5d %-10s %-9s %-20s %4d/%-4d %.1f,%.1f",
+                u.id, user, u.team.name, u.type.name,
+                (int)u.health, (int)u.maxHealth(), u.x / Vars.tilesize, u.y / Vars.tilesize));
+        }
+        for(Building b : Groups.build){
+            if(!TriTermAcl.canRead(session, b)) continue;
+            lines.add(String.format(java.util.Locale.ROOT,
+                "%5d %-10s %-9s %-20s %4d/%-4d %d,%d",
+                pid(b), user, b.team.name, b.block.name,
+                (int)b.health, (int)b.maxHealth(), b.tile.x, b.tile.y));
+        }
         return lines;
     }
 
-    /** pgrep：按类型/方块名匹配 pid。 */
-    public static Seq<String> pgrep(String pattern, boolean full){
+    /** pgrep：按类型/方块名匹配当前会话可读实体的 pid。 */
+    public static Seq<String> pgrep(String pattern, boolean full, TriTermSession session){
         Seq<String> out = new Seq<>();
         String p = pattern.toLowerCase(java.util.Locale.ROOT);
-        Groups.unit.each(u -> {
+        for(Unit u : Groups.unit){
+            if(!TriTermAcl.canRead(session, u)) continue;
             if(u.type.name.toLowerCase(java.util.Locale.ROOT).contains(p)){
                 out.add(String.valueOf(u.id));
             }
-        });
-        Groups.build.each(b -> {
+        }
+        for(Building b : Groups.build){
+            if(!TriTermAcl.canRead(session, b)) continue;
             if(b.block.name.toLowerCase(java.util.Locale.ROOT).contains(p)){
                 out.add(String.valueOf(pid(b)));
             }
-        });
+        }
         return out;
     }
 

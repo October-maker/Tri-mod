@@ -213,6 +213,9 @@ public final class SubfloorSystem{
 
     public static void update(){
         if(Vars.state == null || !Vars.state.isGame() || Vars.world == null) return;
+        // 读档顺序：readMap 先触发 WorldLoadEvent，之后才读自定义存档块；此时 state 仍是 menu，
+        // 只能暂存 pendingSnapshot。等 state 切回 playing 后的第一帧再应用，避免覆盖格随快照丢失。
+        tryApplyPending();
         ensureNetwork();
         if(SubfloorLayer.current == null) createLayer();
 
@@ -1298,7 +1301,8 @@ public final class SubfloorSystem{
             r.x = in.readInt(); r.y = in.readInt(); r.teamId = in.readInt();
             if(version <= 2) in.readBoolean(); // 旧版矿脉变体标记，已废弃。
             r.mask = in.readInt(); r.state = in.readInt();
-            r.origId = in.readInt(); r.upperId = in.readInt();
+            r.origId = remapBlockId(in.readInt());
+            r.upperId = remapBlockId(in.readInt());
             r.ox = in.readInt(); r.oy = in.readInt(); r.compId = in.readInt();
             snap.cells.add(r);
         }
@@ -1309,12 +1313,12 @@ public final class SubfloorSystem{
             cr.itemCap = in.readInt(); cr.liquidCap = in.readFloat();
             int itemN = in.readInt();
             for(int k = 0; k < itemN; k++){
-                int id = in.readInt(), amount = in.readInt();
+                int id = remapItemId(in.readInt()), amount = in.readInt();
                 cr.items.add(new int[]{id, amount});
             }
             int liquidN = in.readInt();
             for(int k = 0; k < liquidN; k++){
-                int id = in.readInt();
+                int id = remapLiquidId(in.readInt());
                 float amount = in.readFloat();
                 cr.liquids.add(new float[]{id, amount});
             }
@@ -1328,7 +1332,7 @@ public final class SubfloorSystem{
                 jr.ox = in.readInt();
                 jr.oy = in.readInt();
                 jr.teamId = in.readInt();
-                jr.upperId = in.readInt();
+                jr.upperId = remapBlockId(in.readInt());
                 jr.missing = in.readInt();
                 jr.builderUnitId = in.readInt();
                 jr.prevEnabled = in.readBoolean();
@@ -1351,6 +1355,25 @@ public final class SubfloorSystem{
             }
         }
         return snap;
+    }
+
+    /** 存档内容 ID 可能因模组内容增删而变化；读档时立即通过临时映射换算为当前内容 ID。 */
+    private static int remapBlockId(int savedId){
+        if(savedId < 0) return -1;
+        Block block = Vars.content.block(savedId);
+        return block == null ? -1 : block.id;
+    }
+
+    private static int remapItemId(int savedId){
+        if(savedId < 0) return -1;
+        var item = Vars.content.item(savedId);
+        return item == null ? -1 : item.id;
+    }
+
+    private static int remapLiquidId(int savedId){
+        if(savedId < 0) return -1;
+        var liquid = Vars.content.liquid(savedId);
+        return liquid == null ? -1 : liquid.id;
     }
 
     public static byte[] encodeSnapshot(){

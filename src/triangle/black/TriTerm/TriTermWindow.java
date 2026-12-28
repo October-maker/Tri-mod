@@ -167,8 +167,8 @@ public class TriTermWindow{
         loginAs(defaultLoginName());
     }
 
-    /** 默认登录名：调试模式 TriSelf；否则玩家多人名称，未设置时 someone。 */
-    private String defaultLoginName(){
+    /** 默认登录名：调试模式为 root 账号 TriSelf；否则为规范化后的普通玩家账号，未设置或与保留账号重名时为 someone。 */
+    public static String defaultLoginName(){
         if(TriDebugMode.enabled()) return TriTermSession.ROOT_USER;
 
         String name = Core.settings.getString("name", "").trim();
@@ -176,13 +176,16 @@ public class TriTermWindow{
             String plain = Vars.player.plainName();
             if(plain != null && !plain.trim().isEmpty()) name = plain.trim();
         }
-        if(name.isEmpty() || name.equalsIgnoreCase("player")) return TriTermSession.DEFAULT_USER;
-        return name;
+        return TriTermSession.normalizeUserName(name);
     }
 
-    /** 以指定身份自动登录；不写任何登录日志。 */
+    /** 以指定身份自动登录；root 仅由调试模式显式进入，不通过用户名匹配。不写任何登录日志。 */
     private void loginAs(String name){
-        session.setUser(name);
+        if(TriDebugMode.enabled()){
+            session.loginRoot();
+        }else{
+            session.setUser(name);
+        }
         TriTermFs.ensureHome(session.user);
         appendRaw("Welcome to Tri Linux\n");
         appendRaw(session.user + " is logged in\n\n");
@@ -211,7 +214,7 @@ public class TriTermWindow{
             resizer.visible = true;
             syncResizer();
             String expected = defaultLoginName();
-            if(!expected.equals(session.user)){
+            if(!expected.equals(session.user) || TriDebugMode.enabled() != session.isRoot()){
                 loginAs(expected);
             }else{
                 updatePrompt();
@@ -247,6 +250,12 @@ public class TriTermWindow{
             return;
         }
         if(!visible) return;
+
+        // 调试模式开关或玩家身份变化时立即同步登录身份，避免旧 root 会话继续保留权限。
+        String expected = defaultLoginName();
+        if(!expected.equals(session.user) || TriDebugMode.enabled() != session.isRoot()){
+            loginAs(expected);
+        }
 
         // Esc 关闭
         if(Core.input.keyTap(KeyCode.escape) && Core.scene.getKeyboardFocus() == input){

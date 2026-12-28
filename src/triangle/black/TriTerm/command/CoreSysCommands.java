@@ -5,6 +5,7 @@ import arc.util.Time;
 import mindustry.Vars;
 import mindustry.game.Team;
 import mindustry.gen.Building;
+import mindustry.gen.Unit;
 import triangle.black.TriTerm.TriTerm;
 import triangle.black.TriTerm.TriTermAcl;
 import triangle.black.TriTerm.TriTermConfirm;
@@ -175,6 +176,10 @@ public class CoreSysCommands{
     }
 
     private static int journalctl(TriTermSession s, Seq<String> args, String stdin, StringBuilder out){
+        if(!s.isRoot()){
+            out.append("journalctl: Operation not permitted（日志仅 root 可读）\n");
+            return 1;
+        }
         int n = 20;
         for(int i = 0; i < args.size; i++){
             if(args.get(i).equals("-n") && i + 1 < args.size) n = TriTermFs.parseInt(args.get(i + 1));
@@ -190,6 +195,10 @@ public class CoreSysCommands{
     // ---------------------------------------------------------------- chmod
 
     private static int chmod(TriTermSession s, Seq<String> args, String stdin, StringBuilder out){
+        if(!s.isRoot()){
+            out.append("chmod: Operation not permitted（需要 root 权限）\n");
+            return 1;
+        }
         boolean recursive = args.contains("-R", false);
         String spec = null, pathArg = null;
         for(String a : args){
@@ -212,34 +221,27 @@ public class CoreSysCommands{
             out.append("chmod: ").append(target.error).append('\n');
             return 1;
         }
-        if(!s.isRoot()){
-            if(!recursive && "building".equals(target.scope) && target.buildings.size == 1
-                    && TriTermOwner.isOwner(target.buildings.first(), s.user)){
-                // 允许所有者改自己的方块
-            }else{
-                out.append("chmod: Operation not permitted\n");
-                return 1;
-            }
-        }
-        if(recursive && "building".equals(target.scope)){
-            out.append("chmod: -R 只用于 /dev/buildings、by-type、by-team 视图\n");
+        if(recursive && target.single()){
+            out.append("chmod: -R 只用于 /dev/buildings、/dev/units 及其视图\n");
             return 1;
         }
-        if(!"building".equals(target.scope) && !recursive){
+        if(!target.single() && !recursive){
             out.append("chmod: ").append(pathArg).append(": Is a directory （改视图请加 -R）\n");
             return 1;
         }
 
-        if(recursive && "all".equals(target.scope)){
+        if(recursive && ("all".equals(target.scope) || "unit-all".equals(target.scope))){
             final TriTermAcl.Target confirmTarget = target;
             final String confirmSpec = spec;
-            TriTermConfirm.ask(s, "chmod -R /dev/buildings '" + spec + "'（会改写整张地图所有方块的 ACL）",
+            String what = "all".equals(target.scope) ? "方块" : "单位";
+            String confirmPath = "all".equals(target.scope) ? "/dev/buildings" : "/dev/units";
+            TriTermConfirm.ask(s, "chmod -R " + confirmPath + " '" + spec + "'（会改写整张地图所有" + what + "的 ACL）",
                     () -> {
                         String err = applyChmod(s, confirmTarget, confirmSpec, true);
-                        return err == null ? TriTermDispatch.result("mode of '/dev/buildings' changed to " + confirmSpec + "\n", 0)
+                        return err == null ? TriTermDispatch.result("mode of '" + confirmPath + "' changed to " + confirmSpec + "\n", 0)
                                 : TriTermDispatch.result(err + "\n", 1);
                     });
-            out.append("chmod -R /dev/buildings ").append(spec).append('\n').append(TriTermConfirm.tip());
+            out.append("chmod -R ").append(confirmPath).append(' ').append(spec).append('\n').append(TriTermConfirm.tip());
             return 0;
         }
 
@@ -346,12 +348,14 @@ public class CoreSysCommands{
     }
 
     private static String teamSummary(TriTermAcl.Target target){
-        if(target.buildings.isEmpty()) return "(none)";
         Seq<String> teams = new Seq<>();
         for(Building b : target.buildings){
             if(!teams.contains(b.team.name, false)) teams.add(b.team.name);
         }
-        return teams.toString(", ");
+        for(Unit u : target.units){
+            if(!teams.contains(u.team.name, false)) teams.add(u.team.name);
+        }
+        return teams.isEmpty() ? "(none)" : teams.toString(", ");
     }
 
     // ---------------------------------------------------------------- chown
@@ -394,24 +398,36 @@ public class CoreSysCommands{
             out.append("chown: ").append(target.error).append('\n');
             return 1;
         }
-        if(!"building".equals(target.scope) && !recursive){
+        if(!target.single() && !recursive){
             out.append("chown: ").append(pathArg).append(": Is a directory （改视图请加 -R）\n");
+            return 1;
+        }
+        if(!target.units.isEmpty() && !user.isEmpty()){
+            out.append("chown: unit owner 由玩家身份决定，不能修改；单位仅支持 :<team>\n");
             return 1;
         }
         for(Building b : target.buildings){
             if(!user.isEmpty()) b.lastAccessed = user;
             if(team != null) b.team = team;
         }
+        for(Unit u : target.units){
+            if(team != null) u.team = team;
+        }
         out.append("changed ownership of '").append(pathArg).append("' to ");
         out.append(user.isEmpty() ? "(unchanged owner)" : user);
         out.append(':').append(team == null ? "(unchanged team)" : team.name).append('\n');
-        out.append("affected: ").append(target.buildings.size).append(" building(s)\n");
+        out.append("affected: ").append(target.buildings.size).append(" building(s), ")
+            .append(target.units.size).append(" unit(s)\n");
         return 0;
     }
 
     // ---------------------------------------------------------------- ACL
 
     private static int setfacl(TriTermSession s, Seq<String> args, String stdin, StringBuilder out){
+        if(!s.isRoot()){
+            out.append("setfacl: Operation not permitted（需要 root 权限）\n");
+            return 1;
+        }
         boolean recursive = args.contains("-R", false);
         boolean def = args.contains("-d", false);
         boolean removeAll = args.contains("-b", false);
@@ -435,12 +451,7 @@ public class CoreSysCommands{
             out.append("setfacl: ").append(target.error).append('\n');
             return 1;
         }
-        if(!s.isRoot() && !("building".equals(target.scope) && !recursive && target.buildings.size == 1
-                && TriTermOwner.isOwner(target.buildings.first(), s.user))){
-            out.append("setfacl: Operation not permitted\n");
-            return 1;
-        }
-        if(!"building".equals(target.scope) && !recursive && !def){
+        if(!target.single() && !recursive && !def){
             out.append("setfacl: ").append(pathArg).append(": Is a directory （改视图请加 -R 或 -d）\n");
             return 1;
         }
@@ -528,6 +539,10 @@ public class CoreSysCommands{
             return 1;
         }
         String path = TriTermFs.resolve(s, pathArg);
+        if(TriTermFs.isReadDenied(s, path)){
+            out.append("getfacl: ").append(pathArg).append(": Permission denied\n");
+            return 1;
+        }
         TriTermAcl.Target target = TriTermAcl.target(path);
         if(!target.ok){
             out.append("getfacl: ").append(target.error).append('\n');
@@ -544,17 +559,50 @@ public class CoreSysCommands{
                 return 0;
             }
         }
-        if(target.buildings.isEmpty()){
+        if("unit".equals(target.scope) && !recursive){
+            if(target.units.size == 1){
+                Unit u = target.units.first();
+                out.append("# file: /dev/units/").append(u.id).append('\n');
+                out.append("# owner: ").append(TriTermOwner.ownerName(u)).append('\n');
+                out.append("# group: ").append(TriTermOwner.groupName(u)).append('\n');
+                out.append(TriTermAcl.bodyFor("unit", String.valueOf(u.id), TriTermAcl.mapKey(), def));
+                return 0;
+            }
+        }
+        boolean emitted = false;
+        if(!target.units.isEmpty() && target.scope != null && target.scope.startsWith("unit")){
+            for(Unit u : target.units){
+                if(!TriTermAcl.canRead(s, u)) continue;
+                emitted = true;
+                out.append("# file: /dev/units/").append(u.id).append('\n');
+                out.append("# owner: ").append(TriTermOwner.ownerName(u)).append('\n');
+                out.append("# group: ").append(TriTermOwner.groupName(u)).append('\n');
+                out.append(TriTermAcl.bodyFor("unit", String.valueOf(u.id), TriTermAcl.mapKey(), def));
+                out.append('\n');
+            }
+            if(!emitted){
+                out.append("# file: ").append(target.aclPath()).append('\n');
+                out.append("# (no readable entries)\n");
+            }
+            return 0;
+        }
+        if(target.buildings.isEmpty() && target.units.isEmpty()){
             out.append("# file: ").append(target.aclPath()).append('\n');
             out.append(TriTermAcl.bodyFor(target.scope, target.key, target.map, def));
             return 0;
         }
         for(Building b : target.buildings){
+            if(!TriTermAcl.canRead(s, b)) continue;
+            emitted = true;
             out.append("# file: /dev/buildings/").append(TriTermFs.pos(b)).append('\n');
             out.append("# owner: ").append(TriTermOwner.ownerName(b)).append('\n');
             out.append("# group: ").append(TriTermOwner.groupName(b)).append('\n');
             out.append(TriTermAcl.bodyFor("building", TriTermFs.pos(b), TriTermAcl.mapKey(), def));
             out.append('\n');
+        }
+        if(!emitted){
+            out.append("# file: ").append(target.aclPath()).append('\n');
+            out.append("# (no readable entries)\n");
         }
         return 0;
     }

@@ -11,6 +11,7 @@ import mindustry.Vars;
 import mindustry.game.Rules;
 import mindustry.game.Team;
 import mindustry.gen.Building;
+import mindustry.gen.Bullet;
 import mindustry.gen.Groups;
 import mindustry.gen.Unit;
 import mindustry.type.Item;
@@ -30,8 +31,9 @@ import java.util.Locale;
  * {@code /dev} 实体与 ACL、{@code /world} 地图、{@code /content} 内容注册表、
  * {@code /ui} 整棵 Scene 树、{@code /etc} 账号/组/ACL、{@code /home} 脚本、{@code /var/log} 审计。
  *
- * <p>权限：root 绕过一切 ACL（不可变对象除外）；普通用户只能读，写方块需要该方块的
- * {@code w} 位（默认 {@code o=r}，所以默认只能读）。
+ * <p>权限：普通用户读取方块与单位实例受 ACL 的 {@code r} 位约束（默认同队可读、其他队伍不可读）；
+ * 所有写入、kill、ACL 修改与存档活化仅 root（调试模式）可用（{@code w}/{@code x} 硬约束为 root）。
+ * 读方块/单位/UI/世界/内容等属性不区分身份（方块与单位实例、ps/pgrep、/world/tiles 等对局读取按 ACL 可读集合过滤）。
  */
 public class TriTermFs{
 
@@ -40,7 +42,7 @@ public class TriTermFs{
     public static final Seq<String> DIRS = Seq.with(
         "/", "/proc", "/proc/tri", "/proc/sys", "/proc/sys/tri", "/proc/sys/tri/render", "/proc/sys/tri/rules",
         "/sys", "/sys/kernel",
-        "/dev", "/dev/units", "/dev/buildings", "/dev/buildings/by-type", "/dev/buildings/by-team", "/dev/logic",
+        "/dev", "/dev/units", "/dev/units/by-type", "/dev/units/by-team", "/dev/buildings", "/dev/buildings/by-type", "/dev/buildings/by-team", "/dev/logic",
         "/world", "/world/buildings", "/world/units", "/world/tiles", "/worlds", "/mnt",
         "/content", "/content/blocks", "/content/items", "/content/units", "/content/liquids",
         "/home", "/var", "/var/log", "/bin", "/tmp", "/etc"
@@ -135,6 +137,23 @@ public class TriTermFs{
         if(TriTermUiTree.isUiPath(p)) return uiIsDir(p);
 
         if(p.startsWith("/dev/units/")){
+            String[] parts = p.substring("/dev/units/".length()).split("/");
+            if(parts.length >= 1 && "by-type".equals(parts[0])){
+                if(parts.length == 2) return Vars.content.unit(parts[1]) != null;
+                if(parts.length == 3 && "by-team".equals(parts[2])) return Vars.content.unit(parts[1]) != null;
+                if(parts.length == 4 && "by-team".equals(parts[2])){
+                    return Vars.content.unit(parts[1]) != null && TriTermOwner.teamByName(parts[3]) != null;
+                }
+                return false;
+            }
+            if(parts.length >= 1 && "by-team".equals(parts[0])){
+                if(parts.length == 2) return TriTermOwner.teamByName(parts[1]) != null;
+                if(parts.length == 3 && "by-type".equals(parts[2])) return TriTermOwner.teamByName(parts[1]) != null;
+                if(parts.length == 4 && "by-type".equals(parts[2])){
+                    return TriTermOwner.teamByName(parts[1]) != null && Vars.content.unit(parts[3]) != null;
+                }
+                return false;
+            }
             Unit u = unit(p);
             return u != null && TriTermInstance.isDir(u, unitRest(p));
         }
@@ -226,7 +245,7 @@ public class TriTermFs{
 
     // ---------------------------------------------------------------- 列举
 
-    public static Seq<String> list(String path){
+    public static Seq<String> list(TriTermSession session, String path){
         String p = alias(normalize(path));
         Seq<String> out = new Seq<>();
         if(TriTermDev.isDevPath(p)) return TriTermDev.list(p);
@@ -235,16 +254,32 @@ public class TriTermFs{
             return out;
         }
         if(p.equals(TriTermWorlds.MNT)){
-            // /mnt 默认存在但为空；挂载后就是存档根目录。
+            // /mnt 默认存在但为空；挂载后就是存档根目录。普通用户只能看到空挂载点。
+            if(session != null && !session.isRoot()) return out;
             TriTermWorlds.Archive m = TriTermWorlds.mountedArchive();
             return m == null ? out : TriTermWorlds.list(TriTermWorlds.MOUNT + "/" + m.name);
         }
         if(TriTermWorlds.isMntPath(p)){
+            if(session != null && !session.isRoot()) return out;
             TriTermWorlds.Archive m = TriTermWorlds.mountedArchive();
             if(m == null) return out;
             return TriTermWorlds.list(TriTermWorlds.MOUNT + "/" + m.name + TriTermWorlds.mntSub(p));
         }
-        if(TriTermWorlds.isPath(p)) return TriTermWorlds.list(p);
+        if(TriTermWorlds.isPath(p)){
+            Seq<String> items = TriTermWorlds.list(p);
+            if(session != null && !session.isRoot() && !p.equals(TriTermWorlds.MOUNT)){
+                String rest = TriTermWorlds.sub(p);
+                if(rest.isEmpty()){
+                    Seq<String> filtered = new Seq<>();
+                    for(String item : items){
+                        if(item.equals("wave") || item.equals("version") || item.equals("loaded")) filtered.add(item);
+                    }
+                    return filtered;
+                }
+                return out;
+            }
+            return items;
+        }
         if(p.equals("/proc")){
             out.addAll("tri", "sys");
         }else if(p.equals("/proc/tri")){
@@ -264,20 +299,61 @@ public class TriTermFs{
         }else if(p.equals("/dev")){
             out.addAll("units", "buildings", "logic");
         }else if(p.equals("/dev/units")){
-            Groups.unit.each(u -> out.add(String.valueOf(u.id)));
+            out.addAll("by-type", "by-team");
+            int count = 0;
+            for(Unit u : readableUnits(session)){
+                if(count++ >= 400) break;
+                out.add(String.valueOf(u.id));
+            }
+        }else if(p.equals("/dev/units/by-type")){
+            Seq<String> names = new Seq<>();
+            for(Unit u : readableUnits(session)){
+                if(u.type != null && !names.contains(u.type.name, false)) names.add(u.type.name);
+            }
+            out.addAll(names);
+        }else if(p.startsWith("/dev/units/by-type/")){
+            String[] parts = p.substring("/dev/units/by-type/".length()).split("/");
+            if(parts.length == 1){
+                out.add("by-team");
+                for(Unit u : unitsIn(session, "unit-type", parts[0])){
+                    out.add(String.valueOf(u.id));
+                }
+            }else if(parts.length == 3 && "by-team".equals(parts[1])){
+                for(Unit u : unitsIn(session, "unit-type-team", parts[0] + "|" + parts[2])){
+                    out.add(String.valueOf(u.id));
+                }
+            }
+        }else if(p.equals("/dev/units/by-team")){
+            for(Team team : Team.all){
+                if(unitTeamActive(session, team)) out.add(team.name);
+            }
+        }else if(p.startsWith("/dev/units/by-team/")){
+            String[] parts = p.substring("/dev/units/by-team/".length()).split("/");
+            if(parts.length == 1){
+                out.add("by-type");
+                for(Unit u : unitsIn(session, "unit-team", parts[0])){
+                    out.add(String.valueOf(u.id));
+                }
+            }else if(parts.length == 3 && "by-type".equals(parts[1])){
+                for(Unit u : unitsIn(session, "unit-type-team", parts[2] + "|" + parts[0])){
+                    out.add(String.valueOf(u.id));
+                }
+            }
         }else if(p.startsWith("/dev/units/")){
             Unit u = unit(p);
-            if(u != null) out.addAll(TriTermInstance.list(u, unitRest(p)));
+            if(u != null && TriTermAcl.canRead(session, u)){
+                out.addAll(TriTermInstance.list(u, unitRest(p)));
+            }
         }else if(p.equals("/dev/buildings")){
             out.addAll("by-type", "by-team");
             int count = 0;
-            for(Building b : allBuildings()){
+            for(Building b : readableBuildings(session)){
                 if(count++ >= 400) break;
                 out.add(pos(b));
             }
         }else if(p.equals("/dev/buildings/by-type")){
             Seq<String> names = new Seq<>();
-            for(Building b : allBuildings()){
+            for(Building b : readableBuildings(session)){
                 if(!names.contains(b.block.name, false)) names.add(b.block.name);
             }
             out.addAll(names);
@@ -285,50 +361,55 @@ public class TriTermFs{
             String[] parts = p.substring("/dev/buildings/by-type/".length()).split("/");
             if(parts.length == 1){
                 out.add("by-team");
-                for(Building b : buildingsIn("type", parts[0])){
+                for(Building b : buildingsIn(session, "type", parts[0])){
                     out.add(pos(b));
                 }
             }else if(parts.length == 3 && "by-team".equals(parts[1])){
-                for(Building b : buildingsIn("type-team", parts[0] + "|" + parts[2])){
+                for(Building b : buildingsIn(session, "type-team", parts[0] + "|" + parts[2])){
                     out.add(pos(b));
                 }
             }
         }else if(p.equals("/dev/buildings/by-team")){
             for(Team team : Team.all){
-                if(teamActive(team)) out.add(team.name);
+                if(teamActive(session, team)) out.add(team.name);
             }
         }else if(p.startsWith("/dev/buildings/by-team/")){
             String[] parts = p.substring("/dev/buildings/by-team/".length()).split("/");
             if(parts.length == 1){
                 out.add("by-type");
-                for(Building b : buildingsIn("team", parts[0])){
+                for(Building b : buildingsIn(session, "team", parts[0])){
                     out.add(pos(b));
                 }
             }else if(parts.length == 3 && "by-type".equals(parts[1])){
-                for(Building b : buildingsIn("type-team", parts[2] + "|" + parts[0])){
+                for(Building b : buildingsIn(session, "type-team", parts[2] + "|" + parts[0])){
                     out.add(pos(b));
                 }
             }
         }else if(p.startsWith("/dev/buildings/")){
             Building b = building(p);
-            if(b != null){
+            if(b != null && TriTermAcl.canRead(session, b)){
                 out.addAll(TriTermInstance.list(b, buildingRest(p)));
             }
         }else if(p.equals("/dev/logic")){
-            for(Building b : allBuildings()){
+            for(Building b : readableBuildings(session)){
                 if(b.block instanceof mindustry.world.blocks.logic.LogicBlock) out.add(pos(b));
             }
         }else if(p.equals("/world")){
             out.addAll("width", "height", "tile_count", "build_count", "unit_count", "buildings", "units", "tiles");
         }else if(p.equals("/world/buildings")){
             int count = 0;
-            for(Building b : allBuildings()){
+            for(Building b : readableBuildings(session)){
                 if(count++ >= 400) break;
                 out.add(pos(b));
             }
         }else if(p.equals("/world/units")){
-            Groups.unit.each(u -> out.add(String.valueOf(u.id)));
+            int count = 0;
+            for(Unit u : readableUnits(session)){
+                if(count++ >= 400) break;
+                out.add(String.valueOf(u.id));
+            }
         }else if(p.equals("/world/tiles")){
+            // 列出完整坐标网格而不是跳过不可读方块所在的格，避免坐标缺口暴露其他队伍方块的位置。
             int count = 0;
             for(int y = 0; y < Vars.world.height() && count < 400; y++){
                 for(int x = 0; x < Vars.world.width() && count < 400; x++){
@@ -354,8 +435,13 @@ public class TriTermFs{
         }else if(p.equals("/etc")){
             out.addAll("passwd", "group", "acl");
         }else if(p.equals("/home")){
-            out.addAll(homeUsers);
+            if(session != null && !session.isRoot()){
+                if(homeUsers.contains(session.user, false)) out.add(session.user);
+            }else{
+                out.addAll(homeUsers);
+            }
         }else if(isHome(p)){
+            if(homeDenied(session, p)) return out;
             ensureHome(p.substring(6));
             String prefix = p + "/";
             out.add(".trishrc");
@@ -381,11 +467,176 @@ public class TriTermFs{
                 "ps", "pgrep", "kill", "systemctl", "journalctl", "sysctl", "uname", "id", "whoami", "pwd", "cd", "env");
     }
 
-    private static boolean teamActive(Team team){
-        for(Building b : allBuildings()){
+    private static boolean teamActive(TriTermSession session, Team team){
+        for(Building b : readableBuildings(session)){
             if(b.team == team) return true;
         }
         return false;
+    }
+
+    private static boolean unitTeamActive(TriTermSession session, Team team){
+        for(Unit u : readableUnits(session)){
+            if(u.team == team) return true;
+        }
+        return false;
+    }
+
+    /** 当前会话按 ACL r 位可读的方块集合（root 为全部）。 */
+    public static Seq<Building> readableBuildings(TriTermSession session){
+        Seq<Building> out = new Seq<>();
+        if(session == null || session.isRoot()){
+            return allBuildings();
+        }
+        for(Building b : allBuildings()){
+            if(TriTermAcl.canRead(session, b)) out.add(b);
+        }
+        return out;
+    }
+
+    /** 当前会话按 ACL r 位可读的单位集合（root 为全部）。 */
+    public static Seq<Unit> readableUnits(TriTermSession session){
+        if(session == null || session.isRoot()) return allUnits();
+        Seq<Unit> out = new Seq<>();
+        for(Unit u : allUnits()){
+            if(TriTermAcl.canRead(session, u)) out.add(u);
+        }
+        return out;
+    }
+
+    public static Seq<Unit> allUnits(){
+        Seq<Unit> out = new Seq<>();
+        Groups.unit.each(out::add);
+        return out;
+    }
+
+    /** 非 root 只统计自己队伍的弹丸数量，避免 /proc/tri/entities 暴露敌方火力。 */
+    private static int readableBullets(TriTermSession session){
+        if(session == null) return 0;
+        if(session.isRoot()) return Groups.bullet.size();
+        session.refreshTeam();
+        int count = 0;
+        for(Bullet b : Groups.bullet){
+            if(b.team == session.team) count++;
+        }
+        return count;
+    }
+
+    /** 按范围取单位（root/ACL 目标解析用）。 */
+    public static Seq<Unit> unitsIn(String scope, String key){
+        Seq<Unit> out = new Seq<>();
+        if("unit-all".equals(scope)) return allUnits();
+        String[] pair = key.split("\\|", 2);
+        for(Unit u : allUnits()){
+            if("unit-type".equals(scope) && u.type != null && u.type.name.equalsIgnoreCase(pair[0])) out.add(u);
+            else if("unit-team".equals(scope) && u.team.name.equalsIgnoreCase(pair[0])) out.add(u);
+            else if("unit-type-team".equals(scope) && pair.length == 2 && u.type != null
+                    && u.type.name.equalsIgnoreCase(pair[0]) && u.team.name.equalsIgnoreCase(pair[1])) out.add(u);
+            else if("unit".equals(scope) && String.valueOf(u.id).equals(pair[0])) out.add(u);
+        }
+        return out;
+    }
+
+    public static Seq<Unit> unitsIn(TriTermSession session, String scope, String key){
+        if(session == null || session.isRoot()) return unitsIn(scope, key);
+        Seq<Unit> out = new Seq<>();
+        for(Unit u : unitsIn(scope, key)){
+            if(TriTermAcl.canRead(session, u)) out.add(u);
+        }
+        return out;
+    }
+
+    /**
+     * 路径是否因 ACL 缺少 r 权限或非 root 隔离规则而不可读：
+     * 方块/单位实例树、/dev/logic、带方块的 /world 地块、/etc/acl、/var/log 日志、
+     * 他人的 /home 目录，以及 /worlds 与 /mnt 中需要活化的存档内容。
+     * root 与非实例路径不受限制。
+     */
+    public static boolean isReadDenied(TriTermSession session, String path){
+        if(session == null || session.isRoot()) return false;
+        String p = alias(normalize(path));
+        if(p.equals("/etc/acl") || logDenied(session, p) || homeDenied(session, p) || worldsContentDenied(session, p)){
+            return true;
+        }
+        if(p.startsWith("/dev/buildings/") && concreteBuildingPath(p)){
+            Building b = building(p);
+            return b == null || !TriTermAcl.canRead(session, b);
+        }
+        if(p.startsWith("/dev/logic/") && concreteCoordPath(p, "/dev/logic/")){
+            Building b = building(p);
+            return b == null || !TriTermAcl.canRead(session, b);
+        }
+        if(p.startsWith("/dev/units/") && concreteUnitPath(p)){
+            Unit u = unit(p);
+            return u == null || !TriTermAcl.canRead(session, u);
+        }
+        return false;
+    }
+
+    private static boolean concreteBuildingPath(String p){
+        return concreteCoordPath(p, "/dev/buildings/");
+    }
+
+    private static boolean concreteCoordPath(String p, String prefix){
+        if(p == null || !p.startsWith(prefix)) return false;
+        String rest = p.substring(prefix.length());
+        String first = rest.split("/", 2)[0];
+        return parseCoord(first) != null;
+    }
+
+    private static boolean concreteUnitPath(String p){
+        if(p == null || !p.startsWith("/dev/units/")) return false;
+        String rest = p.substring("/dev/units/".length());
+        String first = rest.split("/", 2)[0];
+        return unitId(first) >= 0;
+    }
+
+    /** 非 root 只能读取自己的 /home/<user>；root 可读全部。 */
+    private static boolean homeDenied(TriTermSession session, String p){
+        if(session == null || session.isRoot() || !p.startsWith("/home/")) return false;
+        String home = session.home;
+        return !(p.equals(home) || p.startsWith(home + "/"));
+    }
+
+    /** 审计日志只允许 root 读取，避免普通用户看到其他身份的命令/路径。 */
+    private static boolean logDenied(TriTermSession session, String p){
+        if(session == null || session.isRoot()) return false;
+        return p.equals("/var/log/term.log") || p.equals("/var/log/journal");
+    }
+
+    /** /mnt 下的内容与 /worlds/<存档> 的 map/size/buildings/units 仅 root 可读（普通用户只看存档元数据）。 */
+    private static boolean worldsContentDenied(TriTermSession session, String p){
+        if(session == null || session.isRoot()) return false;
+        if(TriTermWorlds.isMntPath(p)){
+            return !p.equals(TriTermWorlds.MNT);
+        }
+        if(TriTermWorlds.isPath(p)){
+            String rest = TriTermWorlds.sub(p);
+            return rest.equals("/map") || rest.equals("/size")
+                || rest.equals("/buildings") || rest.startsWith("/buildings/")
+                || rest.equals("/units") || rest.startsWith("/units/");
+        }
+        return false;
+    }
+
+    private static Building worldBuilding(String p){
+        if(!p.startsWith("/world/")) return null;
+        String rest = p.substring("/world/".length());
+        int slash = rest.indexOf('/');
+        String first = slash < 0 ? rest : rest.substring(0, slash);
+        if("buildings".equals(first) || "units".equals(first) || "tiles".equals(first)
+            || "width".equals(first) || "height".equals(first) || "tile_count".equals(first)
+            || "build_count".equals(first) || "unit_count".equals(first)) return null;
+        int[] xy = parseCoord(first);
+        Tile t = xy == null ? null : tile(xy[0], xy[1]);
+        return t == null ? null : buildingOn(t);
+    }
+
+    public static boolean tilePickHidden(TriTermSession session, String path){
+        if(session == null || session.isRoot()) return false;
+        String p = alias(normalize(path));
+        if(!p.startsWith("/world/")) return false;
+        Building b = worldBuilding(p);
+        return b != null && !TriTermAcl.canRead(session, b);
     }
 
     // ---------------------------------------------------------------- 读取
@@ -397,6 +648,10 @@ public class TriTermFs{
     public static String read(TriTermSession session, String path){
         String p = alias(normalize(path));
         try{
+            if(session != null && !session.isRoot()
+                && (p.equals("/etc/acl") || logDenied(session, p) || homeDenied(session, p) || worldsContentDenied(session, p))){
+                return "cat: " + p + ": Permission denied";
+            }
             if(TriTermDev.isDevPath(p)) return TriTermDev.read(p);
             if(TriTermUiTree.isUiPath(p)) return readUi(p);
             if(TriTermWorlds.isMntPath(p)){
@@ -405,7 +660,7 @@ public class TriTermFs{
                 return TriTermWorlds.read(TriTermWorlds.MOUNT + "/" + m.name + TriTermWorlds.mntSub(p));
             }
             if(TriTermWorlds.isPath(p)) return TriTermWorlds.read(p);
-            if(p.startsWith("/proc/tri/")) return procRead(p.substring("/proc/tri/".length()));
+            if(p.startsWith("/proc/tri/")) return procRead(session, p.substring("/proc/tri/".length()));
             if(p.startsWith("/proc/sys/tri/")) return sysRead(p.substring("/proc/sys/tri/".length()));
             if(p.equals("/sys/kernel/version")) return VERSION + " (Mindustry 160.8)";
             if(p.equals("/etc/passwd")){
@@ -418,11 +673,15 @@ public class TriTermFs{
                 for(String g : TriTermOwner.groups(session)) sb.append(TriTermOwner.groupLine(g)).append('\n');
                 return sb.toString();
             }
-            if(p.equals("/etc/acl")) return TriTermAcl.dump();
+            if(p.equals("/etc/acl")){
+                if(session == null || !session.isRoot()) return "cat: /etc/acl: Permission denied";
+                return TriTermAcl.dump();
+            }
             if(p.equals("/var/log/term.log") || p.equals("/var/log/journal")) return termLog.toString();
             if(p.startsWith("/dev/buildings/")){
                 Building b = building(p);
                 if(b == null) return "cat: " + p + ": No such building";
+                if(!TriTermAcl.canRead(session, b)) return "cat: " + p + ": Permission denied";
                 String rest = buildingRest(p);
                 if(rest.isEmpty()) return describeBuilding(b);
                 if(TriTermInstance.isDir(b, rest)) return "cat: " + p + ": Is a directory";
@@ -432,6 +691,7 @@ public class TriTermFs{
             if(p.startsWith("/dev/units/")){
                 Unit u = unit(p);
                 if(u == null) return "cat: " + p + ": No such unit";
+                if(!TriTermAcl.canRead(session, u)) return "cat: " + p + ": Permission denied";
                 String rest = unitRest(p);
                 if(rest.isEmpty()) return TriTermProperty.read(u, "pid") + "\n" + TriTermProc.describe(u);
                 if(TriTermInstance.isDir(u, rest)) return "cat: " + p + ": Is a directory";
@@ -441,6 +701,7 @@ public class TriTermFs{
             if(p.startsWith("/dev/logic/")){
                 Building b = building(p);
                 if(b instanceof mindustry.world.blocks.logic.LogicBlock.LogicBuild){
+                    if(!TriTermAcl.canRead(session, b)) return "cat: " + p + ": Permission denied";
                     return ((mindustry.world.blocks.logic.LogicBlock.LogicBuild)b).code;
                 }
                 return "cat: " + p + ": No such logic processor";
@@ -451,17 +712,21 @@ public class TriTermFs{
                     if(parts[0].equals("width")) return Integer.toString(Vars.world.width());
                     if(parts[0].equals("height")) return Integer.toString(Vars.world.height());
                     if(parts[0].equals("tile_count")) return Integer.toString(Vars.world.width() * Vars.world.height());
-                    if(parts[0].equals("build_count")) return Integer.toString(allBuildings().size);
-                    if(parts[0].equals("unit_count")) return Integer.toString(Groups.unit.size());
+                    if(parts[0].equals("build_count")) return Integer.toString(readableBuildings(session).size);
+                    if(parts[0].equals("unit_count")) return Integer.toString(readableUnits(session).size);
                     int[] xy = parseCoord(parts[0]);
                     Tile t = xy == null ? null : tile(xy[0], xy[1]);
                     if(t == null) return "cat: " + p + ": No such tile";
-                    return describeTile(t);
+                    return describeTile(t, session);
                 }
                 if(parts.length == 2){
                     int[] xy = parseCoord(parts[0]);
                     Tile t = xy == null ? null : tile(xy[0], xy[1]);
                     if(t == null) return "cat: " + p + ": No such tile";
+                    Building wb = buildingOn(t);
+                    if(wb != null && !TriTermAcl.canRead(session, wb)){
+                        return hiddenTileProperty(t, parts[1]);
+                    }
                     return TriTermProperty.read(t, parts[1]);
                 }
                 return "cat: " + p + ": Is a directory";
@@ -484,11 +749,11 @@ public class TriTermFs{
         }
     }
 
-    private static String procRead(String leaf){
+    private static String procRead(TriTermSession session, String leaf){
         if(leaf.equals("wave")) return Integer.toString(Vars.state.wave);
         if(leaf.equals("wavetime")) return String.format(Locale.ROOT, "%.1f", Vars.state.wavetime / 60f);
         if(leaf.equals("tps")) return Integer.toString((int)(60f / Math.max(Time.delta, 0.0001f)));
-        if(leaf.equals("entities")) return "units=" + Groups.unit.size() + "\nbuildings=" + allBuildings().size + "\nbullets=" + Groups.bullet.size();
+        if(leaf.equals("entities")) return "units=" + readableUnits(session).size + "\nbuildings=" + readableBuildings(session).size + "\nbullets=" + readableBullets(session);
         if(leaf.equals("version")) return VERSION + " (Mindustry 160.8)";
         if(leaf.equals("uptime")){
             long seconds = (long)(Vars.state.tick / 60.0);
@@ -497,7 +762,12 @@ public class TriTermFs{
         if(leaf.equals("tick")) return Long.toString((long)Vars.state.tick);
         if(leaf.equals("ref")){
             TriTermRef.Pick p = TriTermRef.lastPick();
-            return p == null ? "(no reference)" : p.text(true);
+            if(p == null || !exists(p.vfsRoot)
+                || (session != null && !session.isRoot()
+                    && (isReadDenied(session, p.vfsRoot) || tilePickHidden(session, p.vfsRoot)))){
+                return "(no reference)";
+            }
+            return p.text(triangle.black.TriDebugMode.enabled());
         }
         return "No such proc entry";
     }
@@ -600,6 +870,7 @@ public class TriTermFs{
     public static Outcome write(TriTermSession session, String path, String value, boolean append){
         String p = alias(normalize(path));
         if(session == null) return Outcome.err("Permission denied");
+        if(!session.isRoot()) return Outcome.err("Operation not permitted: 写入需要 root 权限（启用Tri调试模式）");
 
         try{
             if(TriTermDev.isDevPath(p)) return Outcome.err("Read-only file system: 开发路径是只读视图");
@@ -674,12 +945,6 @@ public class TriTermFs{
         if(rest.isEmpty() || TriTermInstance.isDir(b, rest)) return Outcome.err("Is a directory");
         String prop = TriTermInstance.propertyFor(b, rest);
         if(prop == null) return Outcome.err("No such file or directory");
-        int need = (prop.equals("enabled") || prop.equals("config")) ? TriTermAcl.X : TriTermAcl.W;
-        if(session.isRoot() || (TriTermAcl.mode(session, b) & need) != 0){
-            // allowed
-        }else{
-            return Outcome.err("Permission denied");
-        }
         if(append) return Outcome.err("Operation not supported: 属性写入不支持追加");
         TriTermProperty.Write w = TriTermProperty.plan(session, b, prop, value, session.rawWrite);
         return apply(session, w, p);
@@ -688,7 +953,6 @@ public class TriTermFs{
     private static Outcome writeUnit(TriTermSession session, String p, String value, boolean append){
         Unit u = unit(p);
         if(u == null) return Outcome.err("No such unit");
-        if(!(session.isRoot() || TriTermOwner.ownerName(u).equals(session.user))) return Outcome.err("Permission denied");
         String rest = unitRest(p);
         if(rest.isEmpty() || TriTermInstance.isDir(u, rest)) return Outcome.err("Is a directory");
         String prop = TriTermInstance.propertyFor(u, rest);
@@ -770,6 +1034,7 @@ public class TriTermFs{
         String entryName = directory && !name.endsWith("/") ? name + "/" : name;
         if(!values) return name;
         if(directory) return name + "/";
+        if(isReadDenied(session, full)) return entryName + " = Permission denied";
         String value = "";
         try{
             String text = read(session, full);
@@ -799,10 +1064,40 @@ public class TriTermFs{
     }
 
     public static String describeTile(Tile t){
-        return "x=" + t.x + "\ny=" + t.y + "\nblock=" + t.block().name + "\nfloor=" + t.floor().name
+        return describeTile(t, null);
+    }
+
+    /** 对非 root 隐藏无读权限方块所在的格，返回与空地一致的脱敏视图，避免坐标探针泄漏方块存在。 */
+    public static String describeTile(Tile t, TriTermSession session){
+        Building wb = buildingOn(t);
+        boolean hide = wb != null && session != null && !session.isRoot()
+            && !TriTermAcl.canRead(session, wb);
+        if(!hide){
+            return "x=" + t.x + "\ny=" + t.y + "\nblock=" + t.block().name + "\nfloor=" + t.floor().name
                 + "\noverlay=" + (t.overlay() == null ? "none" : t.overlay().name)
                 + "\nteam=" + (t.team() == null ? "none" : t.team().name)
                 + "\nbuilding=" + (t.build == null ? "none" : t.build.id);
+        }
+        return "x=" + t.x + "\ny=" + t.y + "\nblock=air\nfloor=" + t.floor().name
+            + "\noverlay=" + (t.overlay() == null ? "none" : t.overlay().name)
+            + "\nteam=" + Team.derelict.name + "\nbuilding=none";
+    }
+
+    private static Building buildingOn(Tile t){
+        if(t == null) return null;
+        if(t.build != null) return t.build;
+        return Vars.world == null ? null : Vars.world.build(t.x, t.y);
+    }
+
+    private static String hiddenTileProperty(Tile t, String prop){
+        if("x".equals(prop)) return Integer.toString(t.x);
+        if("y".equals(prop)) return Integer.toString(t.y);
+        if("block".equals(prop)) return "air";
+        if("floor".equals(prop)) return t.floor().name;
+        if("overlay".equals(prop)) return t.overlay() == null ? "none" : t.overlay().name;
+        if("team".equals(prop)) return Team.derelict.name;
+        if("building".equals(prop)) return "none";
+        return "(unknown attribute: " + prop + ")";
     }
 
     public static String describeContent(Object target){
@@ -816,6 +1111,7 @@ public class TriTermFs{
     /** stat 的详细输出。 */
     public static String statLines(TriTermSession session, String path){
         String p = alias(normalize(path));
+        if(isReadDenied(session, path)) return "stat: " + p + ": Permission denied\n";
         if(TriTermDev.isDevPath(p)) return TriTermDev.stat(p);
         if(p.startsWith("/dev/buildings/") && building(p) != null){
             Building b = building(p);
@@ -835,8 +1131,19 @@ public class TriTermFs{
         }
         if(p.startsWith("/dev/units/") && unit(p) != null){
             Unit u = unit(p);
-            return "  File: " + p + "\n  Type: unit\n  Type: " + u.type.name + "\n  Team: " + u.team.name
-                    + "\n  Health: " + u.health + "/" + u.maxHealth + "\n  Pos: " + u.x + "," + u.y + "\n";
+            int[] cls = TriTermAcl.baseMode(u);
+            StringBuilder sb = new StringBuilder();
+            sb.append("  File: ").append(p).append('\n');
+            sb.append("  Type: unit\n  Type: ").append(u.type.name).append("\n  Team: ").append(u.team.name).append('\n');
+            sb.append("  Health: ").append(u.health).append('/').append(u.maxHealth).append('\n');
+            sb.append("  Pos: ").append(u.x).append(',').append(u.y).append('\n');
+            sb.append("  Access: (").append(String.format(Locale.ROOT, "%03o", (cls[0] << 6) | (cls[1] << 3) | cls[2]))
+                    .append('/').append(TriTermAcl.rwx(cls[0])).append(TriTermAcl.rwx(cls[1])).append(TriTermAcl.rwx(cls[2]))
+                    .append(")  Uid: (").append("0/").append(TriTermOwner.ownerName(u))
+                    .append(")  Gid: (").append(TriTermOwner.gidOf(TriTermOwner.groupName(u))).append('/')
+                    .append(TriTermOwner.groupName(u)).append(")\n");
+            sb.append(TriTermAcl.statText(u));
+            return sb.toString();
         }
         if(TriTermUiTree.isUiPath(p)){
             Element e = TriTermUiTree.resolve(p);
@@ -888,7 +1195,18 @@ public class TriTermFs{
         String p = alias(normalize(path));
         if(!p.startsWith("/dev/units/")) return null;
         String[] parts = p.substring("/dev/units/".length()).split("/");
-        return TriTermProc.findUnit(parseInt(parts[0]));
+        if(parts.length >= 1 && ("by-type".equals(parts[0]) || "by-team".equals(parts[0]))) return null;
+        int id = unitId(parts[0]);
+        return id < 0 ? null : TriTermProc.findUnit(id);
+    }
+
+    public static int unitId(String text){
+        try{
+            int id = Integer.parseInt(text.trim());
+            return id < 0 ? -1 : id;
+        }catch(Throwable t){
+            return -1;
+        }
     }
 
     public static Seq<Building> allBuildings(){
@@ -906,7 +1224,7 @@ public class TriTermFs{
         return out;
     }
 
-    /** 按范围取方块；key 规则见 {@link TriTermAcl}。 */
+    /** 按范围取方块（原有语义，供 ACL 目标解析等 root 路径使用）。 */
     public static Seq<Building> buildingsIn(String scope, String key){
         Seq<Building> out = new Seq<>();
         if("all".equals(scope)){
@@ -918,6 +1236,16 @@ public class TriTermFs{
             else if("team".equals(scope) && b.team.name.equalsIgnoreCase(pair[0])) out.add(b);
             else if("type-team".equals(scope) && pair.length == 2
                     && b.block.name.equalsIgnoreCase(pair[0]) && b.team.name.equalsIgnoreCase(pair[1])) out.add(b);
+        }
+        return out;
+    }
+
+    /** 按范围取当前会话可读的方块（用于列表/查找，非 root 过滤掉无 r 权限的实例）。 */
+    public static Seq<Building> buildingsIn(TriTermSession session, String scope, String key){
+        if(session == null || session.isRoot()) return buildingsIn(scope, key);
+        Seq<Building> out = new Seq<>();
+        for(Building b : buildingsIn(scope, key)){
+            if(TriTermAcl.canRead(session, b)) out.add(b);
         }
         return out;
     }
