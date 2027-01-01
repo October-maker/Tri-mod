@@ -29,6 +29,7 @@ public class TriSetting{
     public static final String TMAIL_SPEED_KEY = "tri.tmail.animSpeed";
     /** 游戏中打开 Tmail 时是否暂停游戏（默认开启）。 */
     public static final String TMAIL_PAUSE_KEY = "tri.tmail.pauseGame";
+    public static final String TMAIL_STATIC_BLUR_KEY = "tri.tmail.staticBlur";
     /** 堆叠工厂配置面板布局：0=跟随各工厂设置，1=全部竖直，2=全部横向。 */
     public static final String STACK_LAYOUT_KEY = "tri.stackLayout";
 
@@ -47,6 +48,11 @@ public class TriSetting{
     /** 游戏中打开 Tmail 是否暂停游戏（默认开启）。 */
     public static boolean tmailPauseGame(){
         return Core.settings.getBool(TMAIL_PAUSE_KEY, true);
+    }
+
+    /** 是否启用 Tmail 静态毛玻璃（仅计算一次模糊，供弱性能设备降级）。 */
+    public static boolean tmailStaticBlur(){
+        return Core.settings.getBool(TMAIL_STATIC_BLUR_KEY, false);
     }
 
     /** 打开 Tmail 前调用：仅在游戏内、设置开启且当前未暂停时暂停。 */
@@ -131,6 +137,8 @@ public class TriSetting{
                     value -> String.format(java.util.Locale.ROOT, "%.2f×",
                         tmailAnimMultiplierForStep(value)));
                 t.checkPref(TMAIL_PAUSE_KEY, true);
+                // 静态毛玻璃降级：仅在首帧计算一次模糊，之后每帧只做最终合成
+                t.checkPref(TMAIL_STATIC_BLUR_KEY, false);
 
                 // 堆叠工厂配置面板布局：默认 / 全部竖直 / 全部横向
                 t.pref(new Setting(STACK_LAYOUT_KEY){

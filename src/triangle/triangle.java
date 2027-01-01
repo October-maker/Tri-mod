@@ -19,7 +19,6 @@ import triangle.black.TMail.TriGameMailButton;
 import triangle.black.TMail.TriBlurBackground;
 import triangle.black.TMail.TriInbox;
 import triangle.black.TMail.TriMailDialog;
-import triangle.black.TMail.MailAssets;
 import triangle.black.TMail.TriModInfo;
 import triangle.black.TMail.TriMainMenuButton;
 import triangle.black.TMail.TriPlanetMailButton;
@@ -112,7 +111,6 @@ public class triangle extends Mod{
             TriDrawIcon.dispose();
             TriBlurBackground.dispose();
             TriMailDialog.disposeRenderResources();
-            MailAssets.dispose();
         });
         TriGameMailButton.init();
         // 惰性自愈安装：每帧检查并把内容详情对话框替换为 TriContentInfoDialog，不再依赖 ClientLoadEvent 时机

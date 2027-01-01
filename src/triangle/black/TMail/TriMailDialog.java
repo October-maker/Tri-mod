@@ -573,7 +573,12 @@ public class TriMailDialog{
         animSpeed = TriSetting.tmailAnimMultiplier();
 
         if(inbox == null){
-            inbox = new BaseDialog("");
+            // 暂时停用 BaseDialog 默认背景遮罩，仅供检查纯毛玻璃效果
+            inbox = new BaseDialog(""){
+                @Override
+                protected void drawStageBackground(float x, float y, float width, float height){
+                }
+            };
             // 支持键盘 ESC（及移动端返回键）：主页播放主节点退场动画后关闭；详情页则先返回主页面
             inbox.keyDown(code -> {
                 if(code == KeyCode.escape || code == KeyCode.back){
@@ -586,6 +591,7 @@ public class TriMailDialog{
                 TriSetting.resumeGameAfterTmail();
                 exitAnimating = false;
                 if(blur != null){
+                    // remove() 内部调用 disposeFbo()，释放捕获、模糊、统计全部 FBO 占用
                     blur.remove();
                     blur = null;
                 }
@@ -1344,6 +1350,7 @@ public class TriMailDialog{
             TriMailRefreshController.cancelForExit();
             refreshSeqToken++;
             refreshSequenceActive = false;
+            if(blur != null) blur.beginExit(0f);
             inbox.hide();
             return;
         }
@@ -1359,6 +1366,9 @@ public class TriMailDialog{
         // 这里恢复内容层可见性（刷新退场时列表已清空，不会闪回旧卡片），保证主页面退场动画正常走完。
         if(contentLayer != null) contentLayer.visible = true;
         if(contentSphere != null) contentSphere.visible = true;
+        // 毛玻璃与页面实际退场时长同步减弱；页面 hidden 后再释放 FBO
+        float blurExitSeconds = contentPendingOpen ? FRAME_REFRESH_EXIT_DURATION : INBOX_EXIT_CONTENT_SLIDE_DURATION;
+        if(blur != null) blur.beginExit(anim(blurExitSeconds));
         startMainPageExit(false, INBOX_EXIT_CONTENT_SLIDE_DURATION, () -> {
             if(token != exitTransitionToken || !exitAnimating || inbox == null || !inbox.isShown()) return;
             exitAnimating = false;

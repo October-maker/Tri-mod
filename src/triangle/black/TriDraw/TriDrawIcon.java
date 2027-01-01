@@ -80,6 +80,66 @@ public class TriDrawIcon {
         return Core.atlas.find("white");
     }
 
+    /**
+     * 按 roots 顺序在模组中查找相对路径文件。
+     *
+     * <p>每个根目录依次尝试 mod.root（源码目录）与 mod.file（打包文件/jar），
+     * 使用逐级 child 的 {@link #resolve(Fi, String)} 兼容 ZipFi；单个来源异常时继续尝试后续来源。
+     *
+     * @return 找到的文件句柄；未找到或模组不可用返回 null
+     */
+    public static Fi findModFile(String[] roots, String relativePath){
+        if(roots == null || relativePath == null || relativePath.isEmpty()) return null;
+        LoadedMod mod = Vars.mods.getMod(triangle.class);
+        if(mod == null) return null;
+
+        for(String root : roots){
+            if(root == null) continue;
+            for(Fi base : new Fi[]{mod.root, mod.file}){
+                if(base == null) continue;
+                try{
+                    Fi file = resolve(base, root + "/" + relativePath);
+                    if(file.exists()) return file;
+                }catch(Throwable ignored){
+                    // 压缩包/文件句柄异常：继续尝试下一个来源
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 按模组内相对路径读取独立贴图，供 Markdown 图片等非 TriUI 资源复用同一套加载/缓存/释放链路。
+     *
+     * <p>查找顺序由 roots 决定，文件缺失或贴图创建失败时记录缺失并返回 null（不回退白图）。
+     * 成功创建的纹理由 {@link #dispose()} 统一释放。
+     *
+     * @param cacheKey   本类缓存键（与 {@link #tex(String)} 共用缓存，调用方应加命名空间前缀避免冲突）
+     * @param roots      模组内根目录，按顺序尝试
+     * @param relativePath 相对 roots 的文件路径（可含扩展名）
+     */
+    public static TextureRegion modTexture(String cacheKey, String[] roots, String relativePath){
+        if(cacheKey == null || cacheKey.isEmpty()) return null;
+        TextureRegion cached = fileCache.get(cacheKey);
+        if(cached != null) return cached;
+        if(missingCache.contains(cacheKey)) return null;
+
+        try{
+            Fi file = findModFile(roots, relativePath);
+            if(file != null){
+                TextureRegion region = loadTexture(file);
+                if(region != null){
+                    fileCache.put(cacheKey, region);
+                    return region;
+                }
+            }
+        }catch(Throwable ignored){
+            // 文件缺失或解析失败：记录缺失，由调用方决定占位/回退
+        }
+        missingCache.add(cacheKey);
+        return null;
+    }
+
     /** 模组名前缀（mod.hjson 的 name 字段 + "-"）；异常时兜底 "triangle-"。 */
     private static String prefix(){
         if(modPrefix == null){
@@ -154,6 +214,7 @@ public class TriDrawIcon {
             if(region.texture != null) region.texture.dispose();
         }
         fileCache.clear();
+        missingCache.clear();
         // TriLines 制表贴图同样是从文件独立加载的纹理，需要单独释放
         for(Texture texture : lineTextures){
             if(texture != null) texture.dispose();

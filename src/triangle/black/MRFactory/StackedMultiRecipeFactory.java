@@ -33,11 +33,13 @@ import mindustry.Vars;
 import mindustry.core.World;
 import mindustry.entities.units.BuildPlan;
 import mindustry.game.EventType.BlockBuildEndEvent;
+import mindustry.game.EventType.SaveWriteEvent;
 import mindustry.game.EventType.Trigger;
 import mindustry.game.EventType.WorldLoadEvent;
 import mindustry.game.Schematic;
 import mindustry.game.Team;
 import mindustry.gen.Building;
+import mindustry.gen.Groups;
 import mindustry.input.Binding;
 import mindustry.input.DesktopInput;
 import mindustry.input.PlaceMode;
@@ -47,6 +49,8 @@ import mindustry.gen.Icon;
 import mindustry.gen.Tex;
 import mindustry.gen.Unit;
 import mindustry.graphics.Pal;
+import mindustry.io.SaveFileReader;
+import mindustry.io.SaveVersion;
 import mindustry.type.Item;
 import mindustry.type.ItemStack;
 import mindustry.type.Liquid;
@@ -64,6 +68,10 @@ import triangle.black.TriDraw.TriDrawChain;
 import triangle.black.TriDraw.TriDrawLayer;
 import triangle.black.TriSetting;
 import triangle.content.TriItems;
+
+import java.io.DataInput;
+import java.io.DataOutput;
+import java.io.IOException;
 
 /**
  * 固定层数的多配方工厂方块。
@@ -89,8 +97,24 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
      * 只对这些格子的拆除结果做换层；玩家自己拆同格时方块对不上，不会被误判。
      */
     private static final IntMap<Block> downPending = new IntMap<>();
+    /**
+     * 降层拆除已完成、等待换块的目标状态。
+     * 正常情况下换块在 {@code Core.app.post} 的下一帧执行；但如果玩家恰好在这一帧存档，
+     * 就必须在 {@link SaveWriteEvent} 里同步落地，否则存档写到的会是一个空洞。
+     */
+    private static final IntMap<DowngradePlacement> pendingPlacements = new IntMap<>();
+    /** 降层进行中但原建筑引用已随读档丢失：位置 -> 存档里保存的旧建筑快照。 */
+    private static final IntMap<Snapshot> downSnapshots = new IntMap<>();
+    /** 升层施工进行中：位置 -> 存档里保存的旧建筑快照，等施工完成事件到达时补迁移。 */
+    private static final IntMap<Snapshot> restoredUpgradeSnapshots = new IntMap<>();
     /** 降层标记的容量上限；超过说明有标记再也不会被消费，直接整表清空。 */
     private static final int downPendingLimit = 256;
+    /** MRF 升降层进度存档块版本。 */
+    private static final int stackSaveVersion = 1;
+    /** 自定义存档块名称；保存降层意图、旧建筑快照与进行中的升层快照。 */
+    private static final String stackSaveChunk = "triangle-mrf-stack-progress";
+    /** 自定义存档块读出的待恢复数据；自定义块在 WorldLoadEvent 之后才读，需等下一帧再应用。 */
+    private static RestoreData pendingRestore;
 
     /** 复制蓝图期间临时放行 isVisible()；只在 {@link #schematicCopy()} 的同步调用窗口内为真。 */
     private static boolean schematicCopyAllowed;
@@ -104,11 +128,70 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
         public final Seq<LayerState> layers = new Seq<>();
     }
 
+    /** 一次已确认完成的降层：目标方块、朝向与旧建筑快照。 */
+    private static final class DowngradePlacement{
+        final Block target;
+        final Team team;
+        final int rotation;
+        final Snapshot snapshot;
+
+        DowngradePlacement(Block target, Team team, int rotation, Snapshot snapshot){
+            this.target = target;
+            this.team = team;
+            this.rotation = rotation;
+            this.snapshot = snapshot;
+        }
+    }
+
+    /** 存档里的一条降层记录。 */
+    private static final class DowngradeSave{
+        final int pos;
+        final Block expected;
+        final Snapshot snapshot;
+
+        DowngradeSave(int pos, Block expected, Snapshot snapshot){
+            this.pos = pos;
+            this.expected = expected;
+            this.snapshot = snapshot;
+        }
+    }
+
+    /** 存档里的一条升层施工记录（旧建筑状态快照）。 */
+    private static final class UpgradeSave{
+        final int pos;
+        final Snapshot snapshot;
+
+        UpgradeSave(int pos, Snapshot snapshot){
+            this.pos = pos;
+            this.snapshot = snapshot;
+        }
+    }
+
+    /** 从自定义存档块读出的待恢复状态。 */
+    private static final class RestoreData{
+        final Seq<DowngradeSave> downgrades = new Seq<>();
+        final IntMap<Snapshot> upgrades = new IntMap<>();
+    }
+
     static{
+        registerStackSaveChunk();
+
         // 降层：原版拆除完成（deconstructFinish 触发本事件，随后才 tile.remove()）后，
         // 就地换成少一层的变体，并迁移原建筑的库存与各层配方状态。
         Events.on(BlockBuildEndEvent.class, event -> {
-            if(!event.breaking || event.tile == null) return;
+            if(event.tile == null) return;
+
+            if(!event.breaking){
+                // 读档前进行中的升层施工：旧建筑没有随 ConstructBlock.prevBuild 恢复，完工后补做状态迁移。
+                int pos = event.tile.pos();
+                Snapshot snap = restoredUpgradeSnapshots.remove(pos);
+                if(snap != null && event.tile.build instanceof MultiRecipeFactoryBuild build
+                    && build.block instanceof StackedMultiRecipeFactory){
+                    applyRestoredUpgradeSnapshot(build, snap);
+                }
+                return;
+            }
+
             int pos = event.tile.pos();
             Block expected = downPending.remove(pos);
             if(expected == null) return;
@@ -118,35 +201,35 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
             if(!(current instanceof ConstructBlock.ConstructBuild construct)) return;
             Block previous = construct.previous;
             if(previous == null || previous != expected) return;
-            MultiRecipeFactory base = baseOf(previous);
-            if(base == null) return;
-            int targetLayers = layersOf(previous) - 1;
-            if(targetLayers < 1) return;
-            Block target = targetLayers <= 1 ? base : variantOf(base, targetLayers);
-            if(target == null) return;
 
-            // 原建筑：本次会话内仍可拿到（读档后 prevBuild 不持久化，此时只保留层数不迁移库存）。
-            Building old = construct.prevBuild != null && construct.prevBuild.size > 0
-                ? construct.prevBuild.first() : null;
-            Team team = event.team;
-            int rot = construct.rotation;
-            int x = tile.x, y = tile.y;
+            // 原建筑：本次会话内仍可拿到；读档后 prevBuild 为空，则使用存档快照。
+            Building old = firstPrev(construct);
+            Snapshot restored = downSnapshots.remove(pos);
+            Snapshot snap = old != null ? snapshotOf(old) : restored;
+            DowngradePlacement placement = downgradePlacement(previous, construct.rotation, event.team, snap);
+            if(placement == null) return;
 
-            Core.app.post(() -> {
-                Tile at = Vars.world.tile(x, y);
-                if(at == null || at.build != null) return;
-                Snapshot snap = snapshotOf(old);
-                if(snap != null) pending.put(at.pos(), snap);
-                at.setBlock(target, team, rot);
-            });
+            pendingPlacements.put(pos, placement);
+            Core.app.post(() -> applyDowngradePlacement(pos));
         });
 
-        // 换地图/读档时清掉未完成的降层标记，避免残留下来的格子号误判后续拆除。
+        // 存档前只落地已经拆完、只差下一帧换块的降层；仍在拆除中的状态交给自定义存档块与
+        // 原版 ConstructBuild 进度一起保存，不再强行把降层进度清零。
+        Events.on(SaveWriteEvent.class, event -> flushPendingPlacementsForSave());
+
+        // 换地图/读档时清掉内存中的升降层标记；自定义存档块会在 WorldLoadEvent 之后重新填入待恢复数据。
         Events.on(WorldLoadEvent.class, event -> {
             downPending.clear();
+            downSnapshots.clear();
             pending.clear();
+            pendingPlacements.clear();
+            restoredUpgradeSnapshots.clear();
+            pendingRestore = null;
             schematicStartX = schematicStartY = -1;
         });
+
+        // 自定义存档块读完后恢复 MRF 升降层的运行时标记与快照。
+        Events.run(Trigger.update, StackedMultiRecipeFactory::applyPendingRestore);
 
         // 中键吸取：原版 PlacementFragment.updatePick 要求 tryBlock.isVisible()，
         // 而堆叠变体必须对建造菜单永久不可见，所以这里单独复刻同一套取块逻辑。
@@ -555,6 +638,287 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
         downPending.put(tile.pos(), build.block);
         Vars.player.unit().addBuild(new BuildPlan(tile.x, tile.y));
         return true;
+    }
+
+    /** 由被拆掉的旧方块与已采集的旧状态快照生成降层目标；目标非法时返回 null。 */
+    private static DowngradePlacement downgradePlacement(Block previous, int rotation, Team team, Snapshot snapshot){
+        MultiRecipeFactory base = baseOf(previous);
+        if(base == null) return null;
+        int targetLayers = layersOf(previous) - 1;
+        if(targetLayers < 1) return null;
+        Block target = targetLayers <= 1 ? base : variantOf(base, targetLayers);
+        if(target == null) return null;
+        return new DowngradePlacement(target, team, rotation, snapshot);
+    }
+
+    private static Building firstPrev(ConstructBlock.ConstructBuild construct){
+        return construct.prevBuild != null && construct.prevBuild.size > 0 ? construct.prevBuild.first() : null;
+    }
+
+    /** 把已确认完成的降层同步落成目标变体，并带入旧建筑快照。 */
+    private static void applyDowngradePlacement(int pos){
+        DowngradePlacement placement = pendingPlacements.remove(pos);
+        if(placement == null || Vars.world == null) return;
+        Tile at = Vars.world.tile(pos);
+        if(at == null || at.build != null) return;
+        if(placement.snapshot != null) pending.put(pos, placement.snapshot);
+        at.setBlock(placement.target, placement.team, placement.rotation);
+    }
+
+    /** 存档写入前落地已经拆完、只差下一帧换块的降层；进行中的拆除保持原样写入存档。 */
+    private static void flushPendingPlacementsForSave(){
+        if(Vars.world == null || pendingPlacements.size == 0) return;
+
+        IntSeq queued = new IntSeq();
+        for(IntMap.Entry<DowngradePlacement> entry : pendingPlacements){
+            queued.add(entry.key);
+        }
+        for(int i = 0; i < queued.size; i++){
+            applyDowngradePlacement(queued.get(i));
+        }
+    }
+
+    private static void registerStackSaveChunk(){
+        SaveVersion.addCustomChunk(stackSaveChunk, new SaveFileReader.CustomChunk(){
+            @Override
+            public void write(DataOutput out) throws IOException{
+                writeStackSave(out);
+            }
+
+            @Override
+            public void read(DataInput in) throws IOException{
+                pendingRestore = readStackSave(in);
+            }
+
+            @Override
+            public boolean shouldWrite(){
+                return Vars.world != null;
+            }
+        });
+    }
+
+    private static void writeStackSave(DataOutput out) throws IOException{
+        out.writeInt(stackSaveVersion);
+
+        Seq<DowngradeSave> downs = collectDowngradeSaves();
+        out.writeInt(downs.size);
+        for(DowngradeSave d : downs){
+            out.writeInt(d.pos);
+            out.writeShort(d.expected.id);
+            writeSnapshot(out, d.snapshot);
+        }
+
+        Seq<UpgradeSave> ups = collectUpgradeSaves();
+        out.writeInt(ups.size);
+        for(UpgradeSave u : ups){
+            out.writeInt(u.pos);
+            writeSnapshot(out, u.snapshot);
+        }
+    }
+
+    private static Seq<DowngradeSave> collectDowngradeSaves(){
+        Seq<DowngradeSave> out = new Seq<>();
+        if(Vars.world == null) return out;
+
+        for(IntMap.Entry<Block> entry : downPending){
+            int pos = entry.key;
+            Block expected = entry.value;
+            Tile tile = Vars.world.tile(pos);
+            if(expected == null || tile == null) continue;
+
+            // 直接按世界里的方块状态判断是否仍在降层流程中，不依赖玩家单位的建造计划队列：
+            // 读档后计划队列可能尚未与单位/世界同步，但降层标记与 ConstructBuild 状态本身是可靠的。
+            Snapshot snap;
+            if(tile.build instanceof ConstructBlock.ConstructBuild construct
+                && construct.previous == expected && construct.current == expected
+                && !construct.wasConstructing){
+                // 活跃拆除：优先读本次会话里的旧建筑；读档后再次保存时回退到存档快照。
+                Building old = firstPrev(construct);
+                snap = old != null ? snapshotOf(old) : downSnapshots.get(pos);
+            }else if(tile.build != null && tile.build.block == expected){
+                // 降层标记已建立、拆除尚未真正开始（例如排队中）。
+                snap = snapshotOf(tile.build);
+            }else{
+                continue;
+            }
+
+            if(snap == null) snap = downSnapshots.get(pos);
+            if(snap == null) snap = pending.get(pos); // 极少数情况下旧建筑已被替换但状态快照仍在迁移表中
+            out.add(new DowngradeSave(pos, expected, snap));
+        }
+        return out;
+    }
+
+    private static Seq<UpgradeSave> collectUpgradeSaves(){
+        Seq<UpgradeSave> out = new Seq<>();
+        IntMap<Snapshot> ups = new IntMap<>();
+        if(Vars.world == null) return out;
+
+        // 升层施工直接扫描世界中的 ConstructBuild：不依赖玩家单位的计划队列，
+        // 任一进行中的堆叠 MRF 升层都能把旧建筑快照写入存档。
+        for(Building b : Groups.build){
+            if(!(b instanceof ConstructBlock.ConstructBuild construct)) continue;
+            Tile tile = construct.tile;
+            if(tile == null || tile.build != construct) continue;
+            if(!(construct.current instanceof StackedMultiRecipeFactory)) continue;
+            if(construct.previous == construct.current) continue;
+
+            Building old = firstPrev(construct);
+            Snapshot snap = old != null ? snapshotOf(old) : restoredUpgradeSnapshots.get(tile.pos());
+            if(snap != null) ups.put(tile.pos(), snap);
+        }
+
+        // 兜底保留已从自定义存档块恢复、但当前帧还未被扫描到的升层快照。
+        for(IntMap.Entry<Snapshot> entry : restoredUpgradeSnapshots){
+            if(ups.containsKey(entry.key) || entry.value == null) continue;
+            Tile tile = Vars.world.tile(entry.key);
+            if(tile == null || !(tile.build instanceof ConstructBlock.ConstructBuild construct)) continue;
+            if(!(construct.current instanceof StackedMultiRecipeFactory)) continue;
+            if(construct.previous == construct.current) continue;
+            ups.put(entry.key, entry.value);
+        }
+
+        for(IntMap.Entry<Snapshot> entry : ups){
+            out.add(new UpgradeSave(entry.key, entry.value));
+        }
+        return out;
+    }
+
+    private static RestoreData readStackSave(DataInput in) throws IOException{
+        RestoreData data = new RestoreData();
+        int version = in.readInt();
+        if(version < 1 || version > stackSaveVersion){
+            throw new IOException("Unsupported MRF stack save chunk version: " + version);
+        }
+
+        int downCount = readCount(in, "downgrade", 4096);
+        for(int i = 0; i < downCount; i++){
+            int pos = in.readInt();
+            int blockId = in.readUnsignedShort();
+            Snapshot snap = readSnapshot(in);
+            Block expected = Vars.content.block(blockId);
+            if(expected != null) data.downgrades.add(new DowngradeSave(pos, expected, snap));
+        }
+
+        int upCount = readCount(in, "upgrade", 4096);
+        for(int i = 0; i < upCount; i++){
+            int pos = in.readInt();
+            Snapshot snap = readSnapshot(in);
+            if(snap != null) data.upgrades.put(pos, snap);
+        }
+        return data;
+    }
+
+    private static int readCount(DataInput in, String label, int max) throws IOException{
+        int count = in.readInt();
+        if(count < 0 || count > max){
+            throw new IOException("Invalid MRF stack save " + label + " count: " + count);
+        }
+        return count;
+    }
+
+    private static void writeSnapshot(DataOutput out, Snapshot snap) throws IOException{
+        out.writeBoolean(snap != null);
+        if(snap == null) return;
+
+        out.writeInt(snap.items.size);
+        for(ItemStack stack : snap.items){
+            out.writeShort(stack.item.id);
+            out.writeInt(stack.amount);
+        }
+
+        out.writeInt(snap.liquids.size);
+        for(LiquidStack stack : snap.liquids){
+            out.writeShort(stack.liquid.id);
+            out.writeFloat(stack.amount);
+        }
+
+        out.writeInt(snap.layers.size);
+        for(LayerState layer : snap.layers){
+            out.writeInt(layer.recipeIndex);
+            out.writeInt(layer.selectedIndex);
+            out.writeBoolean(layer.auto);
+            out.writeFloat(layer.progress);
+            out.writeBoolean(layer.logicOverride);
+        }
+    }
+
+    private static Snapshot readSnapshot(DataInput in) throws IOException{
+        if(!in.readBoolean()) return null;
+        Snapshot snap = new Snapshot();
+
+        int itemCount = readCount(in, "snapshot item", 256);
+        for(int i = 0; i < itemCount; i++){
+            int id = in.readUnsignedShort();
+            int amount = in.readInt();
+            Item item = Vars.content.item(id);
+            if(item != null && amount > 0) snap.items.add(new ItemStack(item, amount));
+        }
+
+        int liquidCount = readCount(in, "snapshot liquid", 256);
+        for(int i = 0; i < liquidCount; i++){
+            int id = in.readUnsignedShort();
+            float amount = in.readFloat();
+            Liquid liquid = Vars.content.liquid(id);
+            if(liquid != null && amount > 0f) snap.liquids.add(new LiquidStack(liquid, amount));
+        }
+
+        int layerCount = readCount(in, "snapshot layer", 64);
+        for(int i = 0; i < layerCount; i++){
+            LayerState layer = new LayerState();
+            layer.recipeIndex = in.readInt();
+            layer.selectedIndex = in.readInt();
+            layer.auto = in.readBoolean();
+            layer.progress = in.readFloat();
+            layer.logicOverride = in.readBoolean();
+            snap.layers.add(layer);
+        }
+        return snap;
+    }
+
+    /**
+     * 自定义存档块在 WorldLoadEvent 之后才读取；等游戏状态与玩家单位就绪后，
+     * 再把降层标记、旧建筑快照与升层快照恢复进运行时表。
+     */
+    private static void applyPendingRestore(){
+        if(pendingRestore == null || Vars.state == null || !Vars.state.isGame()
+            || Vars.player == null || Vars.player.unit() == null || Vars.world == null){
+            return;
+        }
+        RestoreData data = pendingRestore;
+        pendingRestore = null;
+
+        for(DowngradeSave d : data.downgrades){
+            Tile tile = Vars.world.tile(d.pos);
+            if(tile == null) continue;
+
+            if(tile.build instanceof ConstructBlock.ConstructBuild construct){
+                // 原版读档后 ConstructBuild 保留 previous/current/progress，但 prevBuild 为空。
+                if(construct.previous != d.expected || construct.current != d.expected
+                    || construct.wasConstructing) continue;
+                downPending.put(d.pos, d.expected);
+                if(d.snapshot != null) downSnapshots.put(d.pos, d.snapshot);
+            }else if(tile.build != null && tile.build.block == d.expected){
+                // 计划尚未真正开工：旧建筑仍在，等开始拆除时正常采集快照即可，只需恢复标记与快照兜底。
+                downPending.put(d.pos, d.expected);
+                if(d.snapshot != null) downSnapshots.put(d.pos, d.snapshot);
+            }
+        }
+
+        for(IntMap.Entry<Snapshot> entry : data.upgrades){
+            Tile tile = Vars.world.tile(entry.key);
+            if(tile == null || !(tile.build instanceof ConstructBlock.ConstructBuild construct)) continue;
+            if(entry.value == null || !(construct.current instanceof StackedMultiRecipeFactory)) continue;
+            if(construct.previous == construct.current) continue;
+            restoredUpgradeSnapshots.put(entry.key, entry.value);
+        }
+    }
+
+    /** 读档前进行中的升层施工完成后，用存档里的旧建筑快照补做完工迁移。 */
+    private static void applyRestoredUpgradeSnapshot(MultiRecipeFactoryBuild build, Snapshot snap){
+        if(build instanceof StackedBuild stacked){
+            stacked.applyRestoredSnapshot(snap);
+        }
     }
 
     private static MultiRecipeFactory baseOf(Block block){
@@ -1030,6 +1394,28 @@ public class StackedMultiRecipeFactory extends MultiRecipeFactory{
             // 只有“换块”（带着旧建筑状态）才需要重新登记网络；
             // 读档时每个建筑都会跑 created()，那里由原版自行建图，不做多余的重建。
             if(snap != null) Core.app.post(this::refreshNetworks);
+        }
+
+        /**
+         * 读档前进行中的升层施工完成后，用存档里的旧建筑快照补做迁移。
+         * 正常升层时旧建筑由 {@code constructFinish} 的 overwrote(prev) 传入；
+         * 但原版不保存 ConstructBlock.prevBuild，因此跨存档这条路径需要单独补。
+         */
+        void applyRestoredSnapshot(Snapshot snap){
+            if(snap == null) return;
+            migrateFrom(snap);
+            ensureLayers();
+            for(int i = 0; i < Math.min(layers.size, snap.layers.size); i++){
+                LayerState src = snap.layers.get(i);
+                LayerState dst = layers.get(i);
+                dst.recipeIndex = src.recipeIndex;
+                dst.selectedIndex = src.selectedIndex;
+                dst.auto = src.auto;
+                dst.progress = src.progress;
+                dst.logicOverride = src.logicOverride;
+            }
+            clampStorage();
+            Core.app.post(this::refreshNetworks);
         }
 
         /**
