@@ -4,6 +4,7 @@ import arc.Core;
 import arc.Events;
 import arc.math.Mathf;
 import arc.struct.ObjectFloatMap;
+import arc.util.Nullable;
 import arc.util.Timer;
 import arc.func.Cons;
 import arc.struct.Seq;
@@ -15,18 +16,24 @@ import mindustry.content.Blocks;
 import mindustry.content.Items;
 import mindustry.content.StatusEffects;
 import mindustry.core.GameState.State;
+import mindustry.core.Version;
 import mindustry.entities.bullet.BulletType;
 import mindustry.entities.bullet.LaserBulletType;
 import mindustry.entities.bullet.RailBulletType;
 import mindustry.entities.bullet.ShrapnelBulletType;
 import mindustry.game.EventType.BlockBuildEndEvent;
+import mindustry.game.EventType.BlockDestroyEvent;
+import mindustry.game.EventType.GameOverEvent;
+import mindustry.game.EventType.LoseEvent;
 import mindustry.game.EventType.RulesLoadEvent;
 import mindustry.game.EventType.StateChangeEvent;
 import mindustry.game.EventType.Trigger;
 import mindustry.game.EventType.UnitCreateEvent;
 import mindustry.game.EventType.UnitDamageEvent;
+import mindustry.game.EventType.WinEvent;
 import mindustry.game.EventType.WorldLoadEndEvent;
 import mindustry.game.Gamemode;
+import mindustry.game.GameStats;
 import mindustry.game.Rules;
 import mindustry.game.SpawnGroup;
 import mindustry.game.Team;
@@ -37,6 +44,8 @@ import mindustry.gen.Bullet;
 import mindustry.gen.Groups;
 import mindustry.gen.Unit;
 import mindustry.maps.Map;
+import mindustry.mod.Mods;
+import mindustry.mod.Mods.LoadedMod;
 import mindustry.type.ItemStack;
 import mindustry.world.Block;
 import mindustry.world.Tile;
@@ -204,8 +213,24 @@ public final class TriPresetMode{
     /** “先锋军 · 上限 1/4”档的资源储备上限系数；口径是核心的单件上限（storageCapacity）。 */
     private static final float CORE_CAP_SCALE = 0.25f;
 
-    /** 特殊模式存档块版本；v2 增加强化建筑/单位的血量比例记录，v1 存档仍可读取。 */
-    private static final int PRESET_SAVE_VERSION = 2;
+    /** 特殊模式存档块版本；v2 增加强化建筑/单位的血量比例记录，v3 增加本局建造/击毁计数与审计命中记录；旧版本存档仍可读取。 */
+    private static final int PRESET_SAVE_VERSION = 3;
+    /** 软性反作弊命中位：非官方客户端。 */
+    private static final int AUDIT_CUSTOM_CLIENT = 1;
+    /** 软性反作弊命中位：除本模组外还加载了其他模组。 */
+    private static final int AUDIT_IMPURE_ENV = 1 << 1;
+    /** 本模组在 mod.hjson 中的稳定 name；环境检测时排除自身。 */
+    private static final String SELF_MOD_NAME = "triangle";
+    /** 本局开局时的词条快照，结算时按它展示，避免局内状态变化影响结果。 */
+    private static final Seq<Entry> runEntries = new Seq<>();
+    /** 本局玩家阵营建造完成的建筑数（不含拆除与地图预置建筑）。 */
+    private static int runBuiltCount;
+    /** 本局击毁的敌方建筑数（不含玩家建筑与中立/废弃建筑）。 */
+    private static int runDestroyedCount;
+    /** 本局已经记录到的软性反作弊命中位；读档时从 v3 块恢复并与当前环境合并。 */
+    private static int runAuditMask;
+    /** 本次对局是否已经触发过结算界面，防止 GameOverEvent / WinEvent / LoseEvent 重复弹窗。 */
+    private static boolean settlementShown;
     /** 存档块是否已经注册（init 只调用一次，这里再做一层幂等保护）。 */
     private static boolean saveChunkRegistered;
     /** 读档后是否跳过紧跟的一次 RulesLoadEvent：存档里的 rules 已包含生成组倍率/增援，不能再算一遍。 */
@@ -368,6 +393,60 @@ public final class TriPresetMode{
             this.detail = detail;
             this.category = category;
             this.option = option;
+        }
+    }
+
+    /**
+     * 一条软性反作弊检测结果。{@code flagged} 为 false 的项不会出现在结算表格里，
+     * 保留在数据中只是为了让检测逻辑与未来扩展保持统一。
+     */
+    public static final class AuditItem{
+        public final String key;
+        public final String titleKey;
+        public final String detail;
+        public final boolean flagged;
+
+        AuditItem(String key, String titleKey, String detail, boolean flagged){
+            this.key = key;
+            this.titleKey = titleKey;
+            this.detail = detail;
+            this.flagged = flagged;
+        }
+
+        public String title(){
+            return Core.bundle.get(titleKey, titleKey);
+        }
+    }
+
+    /** 特殊模式结算界面所需的完整快照；由 {@link #buildSettlementData(Team)} 在结算时一次性生成。 */
+    public static final class SettlementData{
+        public final boolean win;
+        public final Seq<Entry> entries;
+        public final Seq<AuditItem> audit;
+        public final int wavesLasted;
+        public final int unitsCreated;
+        public final int enemiesDestroyed;
+        public final int buildingsBuilt;
+        public final int buildingsDestroyed;
+        public final int buildingsDeconstructed;
+        public final int enemyBuildingsDestroyed;
+        public final @Nullable String playtime;
+
+        SettlementData(boolean win, Seq<Entry> entries, Seq<AuditItem> audit,
+                       int wavesLasted, int unitsCreated, int enemiesDestroyed,
+                       int buildingsBuilt, int buildingsDestroyed, int buildingsDeconstructed,
+                       int enemyBuildingsDestroyed, @Nullable String playtime){
+            this.win = win;
+            this.entries = entries;
+            this.audit = audit;
+            this.wavesLasted = wavesLasted;
+            this.unitsCreated = unitsCreated;
+            this.enemiesDestroyed = enemiesDestroyed;
+            this.buildingsBuilt = buildingsBuilt;
+            this.buildingsDestroyed = buildingsDestroyed;
+            this.buildingsDeconstructed = buildingsDeconstructed;
+            this.enemyBuildingsDestroyed = enemyBuildingsDestroyed;
+            this.playtime = playtime;
         }
     }
 
@@ -679,10 +758,24 @@ public final class TriPresetMode{
 
         // 建筑（双方）：AI 新建 / 重建成时按各自阵营的倍率改耐久（建筑无法按队伍改装甲，耐久是等效手段）。
         Events.on(BlockBuildEndEvent.class, e -> {
+            if(!e.breaking && presetSession && enteredPlaying && Vars.state != null && Vars.state.rules != null
+                    && e.team == Vars.state.rules.defaultTeam){
+                runBuiltCount++;
+            }
             if(e.breaking || e.tile == null || e.tile.build == null) return;
             scaleBuilding(e.tile.build);
             // “上限 1/4”档：新造出来的核心也要立刻压回 1/4（否则会有一秒的满容量空档）
             if(vanguardTier == 2 && e.tile.build instanceof CoreBuild) applyCoreCapacity();
+        });
+
+        // 本局击毁的敌方建筑数：只统计被摧毁瞬间属于敌方部队的方块，玩家自己的建筑与中立/废弃方块不计入。
+        Events.on(BlockDestroyEvent.class, e -> {
+            if(!presetSession || !enteredPlaying || e.tile == null || Vars.state == null || Vars.state.rules == null) return;
+            Building build = e.tile.build;
+            Team team = build != null ? build.team : e.tile.team();
+            if(team != null && team != Vars.state.rules.defaultTeam && team != Team.derelict){
+                runDestroyedCount++;
+            }
         });
 
         // 波次增援：这个事件在 Control.playMap 里“state.rules = rules”之后才 fire，
@@ -753,8 +846,147 @@ public final class TriPresetMode{
 
             presetSession = false;
             enteredPlaying = false;
+            TriPresetSettlementDialog.closeIfOpen();
             resetEnemyBuff();
+            clearRunState();
         });
+
+        // 结算：仅特殊模式局接管原版 GameOverDialog。Control 在 GameOverEvent 中会调用 Call.gameOver，
+        // 原版 GameOverDialog.show() 又会依次触发 WinEvent / LoseEvent；这里同时监听三者：
+        // - GameOverEvent 拿准确的 winner；
+        // - WinEvent / LoseEvent 用来同步隐藏原版对话框（避免它残留一帧）；
+        // 真正的自定义结算延后到下一帧打开，避免在原版事件回调栈里重建场景。
+        Events.on(GameOverEvent.class, e -> {
+            if(!presetSession || !enteredPlaying) return;
+            runAuditMask |= detectAuditMask();
+            scheduleSettlement(e.winner);
+        });
+        Events.on(WinEvent.class, e -> {
+            if(!presetSession || !enteredPlaying) return;
+            hideVanillaGameOver();
+            Team winner = Vars.player != null ? Vars.player.team()
+                    : (Vars.state != null && Vars.state.rules != null ? Vars.state.rules.defaultTeam : null);
+            scheduleSettlement(winner);
+        });
+        Events.on(LoseEvent.class, e -> {
+            if(!presetSession || !enteredPlaying) return;
+            hideVanillaGameOver();
+            Team winner = Vars.state != null && Vars.state.rules != null ? Vars.state.rules.waveTeam : null;
+            scheduleSettlement(winner);
+        });
+    }
+
+    /** 隐藏原版 GameOverDialog（UI 字段名是 {@code ui.restart}），防止它和自定义结算同时出现。 */
+    private static void hideVanillaGameOver(){
+        if(Vars.ui != null && Vars.ui.restart != null && Vars.ui.restart.isShown()){
+            Vars.ui.restart.hide();
+        }
+    }
+
+    /** 安排下一帧打开自定义结算界面；同一次对局只允许触发一次。 */
+    private static void scheduleSettlement(Team winner){
+        if(settlementShown || !presetSession || !enteredPlaying) return;
+        settlementShown = true;
+        if(Vars.state != null) Vars.state.afterGameOver = true;
+        hideVanillaGameOver();
+        Team finalWinner = winner;
+        Core.app.post(() -> {
+            if(!presetSession || !settlementShown || Vars.state == null) return;
+            hideVanillaGameOver();
+            TriPresetSettlementDialog.open(buildSettlementData(finalWinner));
+        });
+    }
+
+    /** 清空本局统计与结算状态；离开对局、新开一局、读档恢复时调用。 */
+    private static void clearRunState(){
+        runEntries.clear();
+        runBuiltCount = 0;
+        runDestroyedCount = 0;
+        runAuditMask = 0;
+        settlementShown = false;
+    }
+
+    /** 检测当前环境的软性反作弊命中位：只记录，不修改任何游戏行为。 */
+    private static int detectAuditMask(){
+        int mask = 0;
+        if(Version.build < 0 || Version.type == null || !"official".equals(Version.type)){
+            mask |= AUDIT_CUSTOM_CLIENT;
+        }
+        if(otherModNames().size > 0){
+            mask |= AUDIT_IMPURE_ENV;
+        }
+        return mask;
+    }
+
+    /** 已启用且不是本模组的其它模组显示名列表。 */
+    private static Seq<String> otherModNames(){
+        Seq<String> names = new Seq<>();
+        if(Vars.mods == null) return names;
+        for(LoadedMod mod : Vars.mods.list()){
+            if(mod == null || !mod.enabled()) continue;
+            if(SELF_MOD_NAME.equalsIgnoreCase(mod.name) || "triangle-mod".equalsIgnoreCase(mod.name)) continue;
+            String name = mod.meta != null && mod.meta.displayName != null && !mod.meta.displayName.trim().isEmpty()
+                    ? mod.meta.displayName : (mod.name != null ? mod.name : "?");
+            if(!names.contains(name)) names.add(name);
+        }
+        return names;
+    }
+
+    /** 根据命中位生成检测项列表；对话框只展示其中的命中项。 */
+    private static Seq<AuditItem> createAuditItems(int mask){
+        Seq<AuditItem> out = new Seq<>();
+        out.add(new AuditItem(
+                "customClient",
+                "tri.preset.settle.audit.customClient",
+                Core.bundle.get("tri.preset.settle.audit.customClient.detail", "Detected a non-official client identifier"),
+                (mask & AUDIT_CUSTOM_CLIENT) != 0
+        ));
+
+        Seq<String> extraMods = otherModNames();
+        String impureDetail = extraMods.size > 0
+                ? Core.bundle.format("tri.preset.settle.audit.impureEnv.detail", extraMods.toString(", "))
+                : Core.bundle.get("tri.preset.settle.audit.impureEnv.detailEmpty", "Detected mods other than this mod");
+        out.add(new AuditItem(
+                "impureEnv",
+                "tri.preset.settle.audit.impureEnv",
+                impureDetail,
+                (mask & AUDIT_IMPURE_ENV) != 0
+        ));
+        return out;
+    }
+
+    /** 生成结算界面数据快照：原版 stats 与模组自己的统计、词条快照、反作弊记录。 */
+    public static SettlementData buildSettlementData(Team winner){
+        GameStats stats = Vars.state != null ? Vars.state.stats : null;
+        int waves = stats != null && stats.wavesLasted != 0 ? stats.wavesLasted
+                : (Vars.state != null ? Vars.state.wave : 0);
+        int unitsCreated = stats != null ? stats.unitsCreated : 0;
+        int enemiesDestroyed = stats != null ? stats.enemyUnitsDestroyed : 0;
+        int buildingsBuilt = Math.max(runBuiltCount, stats != null ? stats.buildingsBuilt : 0);
+        int buildingsDestroyed = stats != null ? stats.buildingsDestroyed : 0;
+        int buildingsDeconstructed = stats != null ? stats.buildingsDeconstructed : 0;
+
+        String playtime = null;
+        if(Vars.control != null && Vars.control.saves != null && Vars.control.saves.getCurrent() != null){
+            playtime = Vars.control.saves.getCurrent().getPlayTime();
+        }
+
+        int auditMask = runAuditMask | detectAuditMask();
+        Seq<Entry> entries = runEntries.size > 0 ? runEntries.copy() : selectedEntries();
+        boolean win = winner != null && Vars.player != null && winner == Vars.player.team();
+        return new SettlementData(
+                win,
+                entries,
+                createAuditItems(auditMask),
+                waves,
+                unitsCreated,
+                enemiesDestroyed,
+                buildingsBuilt,
+                buildingsDestroyed,
+                buildingsDeconstructed,
+                runDestroyedCount,
+                playtime
+        );
     }
 
     /**
@@ -1019,6 +1251,9 @@ public final class TriPresetMode{
         if(map == null) return;
 
         resetEnemyBuff();
+        clearRunState();
+        runEntries.addAll(selectedEntries());
+        runAuditMask = detectAuditMask();
         Rules rules = map.applyRules(Gamemode.survival).copy();
         applyModifiers(rules);
 
@@ -1610,9 +1845,15 @@ public final class TriPresetMode{
      * <p>这里刻意不碰存档里的 {@code state.rules}：波次间隔、spawns、bannedBlocks、迷雾等已经随
      * meta/rules 持久化，重新跑一遍 {@code applyModifiers(state.rules)} 会重复乘算/重复追加。
      */
-    private static void restoreSession(Seq<HealthRecord> savedBuildingHealth, Seq<HealthRecord> savedUnitHealth){
+    private static void restoreSession(Seq<HealthRecord> savedBuildingHealth, Seq<HealthRecord> savedUnitHealth,
+                                       int savedBuiltCount, int savedDestroyedCount, int savedAuditMask){
         presetSession = true;
         enteredPlaying = false;
+        settlementShown = false;
+        runEntries.clear();
+        runBuiltCount = Math.max(0, savedBuiltCount);
+        runDestroyedCount = Math.max(0, savedDestroyedCount);
+        runAuditMask = savedAuditMask | detectAuditMask();
 
         applyEnemyConfig();
 
@@ -1629,6 +1870,9 @@ public final class TriPresetMode{
         restoreLoadedUnits();
         applySavedBuildingHealth(savedBuildingHealth);
         applySavedUnitHealth(savedUnitHealth);
+
+        // 词条已经在调用方恢复并 pruneLocks；按恢复后的选择重新拍一份结算快照。
+        runEntries.addAll(selectedEntries());
     }
 
     /**
@@ -1784,7 +2028,7 @@ public final class TriPresetMode{
 
     /**
      * 原版 {@code SaveVersion} 的自定义存档块：记录特殊模式标记、词条选择，
-     * v2 还记录强化建筑/单位的当前血量比例。
+     * v2 还记录强化建筑/单位的当前血量比例，v3 记录结算用的本局建造/击毁建筑计数与审计命中位。
      *
      * <p>用 {@link Category#key} 而不是类别下标保存，增删词条组时旧存档不会整体错位；
      * 读档时找不到的 key 直接忽略，越界的选项按下标非法处理为未选。
@@ -1812,6 +2056,11 @@ public final class TriPresetMode{
                 stream.writeInt(r.id);
                 stream.writeFloat(r.ratio);
             }
+
+            // v3：本局建造/击毁建筑计数与软性反作弊命中位（与当前环境合并后再保存）。
+            stream.writeInt(runBuiltCount);
+            stream.writeInt(runDestroyedCount);
+            stream.writeInt(runAuditMask | detectAuditMask());
         }
 
         @Override
@@ -1843,8 +2092,16 @@ public final class TriPresetMode{
                 unitHealth = readHealthRecords(stream);
             }
 
+            // v3 追加本局统计与审计命中位；旧版本按 0 与当前环境重新检测处理。
+            int builtCount = 0, destroyedCount = 0, auditMask = 0;
+            if(version >= 3){
+                builtCount = stream.readInt();
+                destroyedCount = stream.readInt();
+                auditMask = stream.readInt();
+            }
+
             pruneLocks();
-            restoreSession(buildingHealth, unitHealth);
+            restoreSession(buildingHealth, unitHealth, builtCount, destroyedCount, auditMask);
         }
 
         @Override

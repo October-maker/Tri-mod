@@ -231,6 +231,10 @@ public class TriMailDialog{
     private static final float DETAIL_CONTENT_FADE_DURATION = 0.20f;
     /** nosignal 状态下，-bottom 描边透明度（变浅）。 */
     private static final float BUTTON_NOSIGNAL_BOTTOM_ALPHA = 0.32f;
+    /** nosignal 补充贴图悬停弹起完成时的最大透明度，实际透明度随块高 h 从 0 渐显/渐隐。 */
+    private static final float BUTTON_NOSIGNAL_IMAGE_ALPHA = 0.5f;
+    /** nosignal 按钮中 no 贴图相对按钮容器基准尺寸的缩放倍率。 */
+    private static final float BUTTON_NO_IMAGE_SCALE = 0.25f;
     /** 回信打字期间回信按钮处于启用但置灰状态时的 -bottom 透明度。 */
     private static final float BUTTON_PENDING_BOTTOM_ALPHA = 0.32f;
     /** 置灰/禁用状态（按钮耗尽后不可交互）的整体透明度。 */
@@ -2241,17 +2245,22 @@ public class TriMailDialog{
         final Image ui;
         /** 可选的第二层图标（如接收附件时的 d-right-ui-2-back），位于 ui 之下。 */
         final Image uiBack;
+        /** nosignal 状态显示常驻的缩小占位贴图，悬停时与 nosignalImage 并存。 */
+        final Image noImage;
+        /** nosignal 状态仅在鼠标悬停时显示的半透明 nosignal 补充贴图，位于按钮块半高平面。 */
         final Image noSignalImage;
-        /** 自动生成的额外天球层：三层共用基础强度 i，靠 planeZ 组成同一个三维块并各自做透视投影。 */
+        /** 自动生成的额外天球层：各层共用基础强度 i，靠 planeZ 组成同一个三维块并各自做透视投影。 */
         final SphereGroup backLayer;
         final SphereGroup bottomLayer;
+        /** nosignal 补充贴图专用天球层：planeZ 为按钮整高 H 的一半。 */
+        final SphereGroup noSignalLayer;
         final SphereGroup iconLayer;
         final ButtonMask mask;
         Runnable action;
         final Vec2 tmp = new Vec2();
         boolean hovered;
         boolean pressed;
-        /** nosignal：显示 nosignal 贴图、禁止按下，并把 bottom 描边变浅。 */
+        /** nosignal：no 贴图与半透明 nosignal 贴图并存显示、禁止按下，并把 bottom 描边变浅。 */
         boolean noSignal;
         /** 置灰但保持可点击：仅降低 bottom 描边透明度，并让按钮保持按下态，解除后自然弹起。 */
         private boolean dimmed;
@@ -2307,29 +2316,37 @@ public class TriMailDialog{
             bottom = new Image(TriDrawIcon.tex(bottomPath));
             ui = new Image(TriDrawIcon.tex(uiPath));
             uiBack = uiBackPath != null ? new Image(TriDrawIcon.tex(uiBackPath)) : null;
+            noImage = new Image(TriDrawIcon.tex("Tmail/detals/no"));
+            noImage.setScaling(Scaling.fit);
+            noImage.visible = false;
             noSignalImage = new Image(TriDrawIcon.tex("Tmail/detals/nosignal"));
             noSignalImage.setScaling(Scaling.fit);
+            noSignalImage.setColor(1f, 1f, 1f, 0f);
             noSignalImage.visible = false;
             backLayer = createSphereLayer(BUTTON_SPHERE_MAX_TILT_DEGREES, BUTTON_SPHERE_OFFSET_FACTOR, 0f,
                 SPHERE_EFFECT_I, back);
             bottomLayer = createSphereLayer(BUTTON_SPHERE_MAX_TILT_DEGREES, BUTTON_SPHERE_OFFSET_FACTOR, 0f,
                 SPHERE_EFFECT_I, bottom);
+            noSignalLayer = createSphereLayer(BUTTON_SPHERE_MAX_TILT_DEGREES, BUTTON_SPHERE_OFFSET_FACTOR, 0f,
+                SPHERE_EFFECT_I, noSignalImage);
+            noSignalLayer.visible = false;
             iconLayer = uiBack != null
                 ? createSphereLayer(BUTTON_SPHERE_MAX_TILT_DEGREES, BUTTON_SPHERE_OFFSET_FACTOR, 0f,
-                    SPHERE_EFFECT_I, uiBack, ui, noSignalImage)
+                    SPHERE_EFFECT_I, uiBack, ui, noImage)
                 : createSphereLayer(BUTTON_SPHERE_MAX_TILT_DEGREES, BUTTON_SPHERE_OFFSET_FACTOR, 0f,
-                    SPHERE_EFFECT_I, ui, noSignalImage);
+                    SPHERE_EFFECT_I, ui, noImage);
             // -back 使用信件卡片灰底色填充，并靠透明度减淡；接通状态时平滑变亮为 6A6A6A
             applyBackColor();
             add(backLayer);
             add(bottomLayer);
+            add(noSignalLayer);
             add(iconLayer);
             touchable = Touchable.enabled;
 
             addListener(new InputListener(){
                 @Override
                 public void enter(InputEvent event, float x, float y, int pointer, Element fromActor){
-                    if(noSignal || disabled) return;
+                    if(disabled) return;
                     hovered = true;
                 }
 
@@ -2370,11 +2387,12 @@ public class TriMailDialog{
             float strength = SPHERE_EFFECT_I * sphereEffectScale;
             backLayer.setStrengthMultiplier(strength);
             bottomLayer.setStrengthMultiplier(strength);
+            noSignalLayer.setStrengthMultiplier(strength);
             iconLayer.setStrengthMultiplier(strength);
             invalidate();
         }
 
-        /** 设置 nosignal 状态：隐藏原图标，改为按按钮宽度等比缩放的 nosignal 贴图；bottom 描边变浅，且不可按下。 */
+        /** 设置 nosignal 状态：隐藏原图标，常态显示 no 贴图，悬停时叠加半透明 nosignal 贴图；bottom 描边变浅，且不可按下。 */
         void setNoSignal(boolean value){
             noSignal = value;
             if(value){
@@ -2383,9 +2401,37 @@ public class TriMailDialog{
             }
             if(uiBack != null) uiBack.visible = !value;
             ui.visible = !value;
-            noSignalImage.visible = value;
+            updateNoSignalIcon();
             applyBottomAlpha();
             invalidate();
+        }
+
+        /** 按 noSignal 与当前块高 h 同步 no/nosignal 两张贴图及其半高图层的显隐，并让 nosignal 透明度随 h 渐显/渐隐。 */
+        private void updateNoSignalIcon(){
+            boolean showNo = noSignal;
+            if(noImage.visible != showNo) noImage.visible = showNo;
+            if(!showNo){
+                if(noSignalImage.visible) noSignalImage.visible = false;
+                if(noSignalLayer.visible) noSignalLayer.visible = false;
+                noSignalImage.setColor(1f, 1f, 1f, 0f);
+                return;
+            }
+            // 整高 H = D * s / (1 + s)，其中 s = n + m - 1；以常态块高到悬停块高的 h 变化量归一化
+            float rest = blockHeightFactor(BUTTON_REST_N, BUTTON_REST_M);
+            float hover = blockHeightFactor(BUTTON_HOVER_N, BUTTON_HOVER_M);
+            float current = blockHeightFactor(n, m);
+            float progress = Mathf.clamp((current - rest) / (hover - rest), 0f, 1f);
+            float alpha = BUTTON_NOSIGNAL_IMAGE_ALPHA * progress;
+            noSignalImage.setColor(1f, 1f, 1f, alpha);
+            boolean showSignal = alpha > 0.0001f;
+            if(noSignalImage.visible != showSignal) noSignalImage.visible = showSignal;
+            if(noSignalLayer.visible != showSignal) noSignalLayer.visible = showSignal;
+        }
+
+        /** 与按钮整高 H 成正比的归一化块高因子（H = D * factor，与径向距离 d 无关）。 */
+        private static float blockHeightFactor(float n, float m){
+            float s = Math.max(0f, n + m - 1f);
+            return s / (1f + s);
         }
 
         /** 启用但置灰：降低 bottom 描边透明度并保持按下态；解除后弹起并恢复 bottom 透明度 1。 */
@@ -2458,6 +2504,7 @@ public class TriMailDialog{
             updateDim(delta);
             updateDisabled(delta);
             updateBackColor(delta);
+            updateNoSignalIcon();
         }
 
         /** 开始入场：先隐藏并把 m、n 置为初始值 (0, 1)，延迟到点后淡入显示，再平滑弹起。 */
@@ -2629,10 +2676,10 @@ public class TriMailDialog{
 
         /** 根据按下 / 悬停 / 接通 / 常态状态平滑更新 n、m；有变化时返回 true 触发重新布局三层贴图。 */
         private boolean updateAnim(float delta){
-            // 优先级：禁用（启用状态 m/n） > nosignal（常态） > 按下 > 置灰（保持按下态） > 悬停/接通/常态
-            float targetN = disabled ? BUTTON_ACTIVE_N : noSignal ? BUTTON_REST_N : pressed ? BUTTON_PRESS_N : dimmed ? BUTTON_PRESS_N
+            // 优先级：禁用（启用状态 m/n） > nosignal（常态/悬停弹起） > 按下 > 置灰（保持按下态） > 悬停/接通/常态
+            float targetN = disabled ? BUTTON_ACTIVE_N : noSignal ? (hovered ? BUTTON_HOVER_N : BUTTON_REST_N) : pressed ? BUTTON_PRESS_N : dimmed ? BUTTON_PRESS_N
                 : hovered ? BUTTON_HOVER_N : active ? BUTTON_ACTIVE_N : BUTTON_REST_N;
-            float targetM = disabled ? BUTTON_ACTIVE_M : noSignal ? BUTTON_REST_M : pressed ? BUTTON_PRESS_M : dimmed ? BUTTON_PRESS_M
+            float targetM = disabled ? BUTTON_ACTIVE_M : noSignal ? (hovered ? BUTTON_HOVER_M : BUTTON_REST_M) : pressed ? BUTTON_PRESS_M : dimmed ? BUTTON_PRESS_M
                 : hovered ? BUTTON_HOVER_M : active ? BUTTON_ACTIVE_M : BUTTON_REST_M;
             if(Math.abs(n - targetN) < 0.0001f && Math.abs(m - targetM) < 0.0001f){
                 boolean changed = n != targetN || m != targetM;
@@ -2650,7 +2697,7 @@ public class TriMailDialog{
 
         @Override
         public Element hit(float x, float y, boolean touchable){
-            if(!visible || !interactive || noSignal || disabled) return null;
+            if(!visible || !interactive || disabled) return null;
             if(touchable && this.touchable != Touchable.enabled) return null;
             float hx = x, hy = y;
             if(selfHitTransform && backLayer.inverseHitInContainer(this, x, y, tmp)){
@@ -2712,9 +2759,10 @@ public class TriMailDialog{
             if(w <= 0f || h <= 0f) return;
             float cx = w / 2f, cy = h / 2f;
 
-            // 额外天球层覆盖整个按钮容器，保证子贴图仍按原有局部坐标落位；层内保留手工 bounds
+            // 各额外天球层覆盖整个按钮容器，保证子贴图仍按原有局部坐标落位；层内保留手工 bounds
             backLayer.setBounds(0f, 0f, w, h);
             bottomLayer.setBounds(0f, 0f, w, h);
+            noSignalLayer.setBounds(0f, 0f, w, h);
             iconLayer.setBounds(0f, 0f, w, h);
 
             // 三层贴图的世界坐标中心都重合在按钮容器中心，不再做任何默认二维偏移；
@@ -2723,7 +2771,9 @@ public class TriMailDialog{
             bottom.setBounds(0f, 0f, w, h);
             ui.setBounds(0f, 0f, w, h);
             if(uiBack != null) uiBack.setBounds(0f, 0f, w, h);
-            // nosignal 贴图在按钮容器内按宽度等比缩放居中
+            // no 贴图缩放至原基准的 0.25 倍并保持居中；nosignal 补充贴图仍按原尺寸居中
+            float noW = w * BUTTON_NO_IMAGE_SCALE, noH = h * BUTTON_NO_IMAGE_SCALE;
+            noImage.setBounds((w - noW) * 0.5f, (h - noH) * 0.5f, noW, noH);
             noSignalImage.setBounds(0f, 0f, w, h);
 
             if(getScene() != null){
@@ -2734,14 +2784,17 @@ public class TriMailDialog{
                 float ry = cy - tmp.y;
                 float d = (float)Math.sqrt(rx * rx + ry * ry);
 
-                // 以 (n+m-1)*d 为总底边反推三维块高 H；bottom 用子底边 (n-1)*d 反推自身深度。
+                // 以 (n+m-1)*d 为总底边反推三维块整高 H；bottom 用子底边 (n-1)*d 反推自身深度。
                 // 透视投影后自然得到 back / bottom / ui 中心距屏幕中心 d / n*d / (n+m)*d。
+                float blockHeight = blockDepthForScreenBase((n + m - 1f) * d, d) * sphereEffectScale;
                 backLayer.setPlaneZ(0f);
                 bottomLayer.setPlaneZ(blockDepthForScreenBase((n - 1f) * d, d) * sphereEffectScale);
-                iconLayer.setPlaneZ(blockDepthForScreenBase((n + m - 1f) * d, d) * sphereEffectScale);
+                noSignalLayer.setPlaneZ(blockHeight * 0.5f);
+                iconLayer.setPlaneZ(blockHeight);
             }else{
                 backLayer.setPlaneZ(0f);
                 bottomLayer.setPlaneZ(0f);
+                noSignalLayer.setPlaneZ(0f);
                 iconLayer.setPlaneZ(0f);
             }
         }
